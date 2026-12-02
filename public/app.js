@@ -13369,7 +13369,7 @@ async function viewVentas(container) {
     pintar('sumarizado');
   }
 
-  if (operacionesSel.size) await cargarTodo();
+  // (la carga inicial se dispara al final de la función: render() usa consts declaradas más abajo)
 
   // Lista de canales con checkbox; se repinta con los canales de las operaciones elegidas.
   // Un cambio de selección recarga las consultas (el servidor recalcula tablas y totales).
@@ -13688,6 +13688,9 @@ async function viewVentas(container) {
     }));
     document.getElementById('vt-canal-mensual')?.addEventListener('change', e => { canalMensualSel = e.target.value; render(); });
   }
+
+  // Carga inicial (usuarios con una sola operación): debe ir al final, tras declarar todas las consts (TDZ).
+  if (operacionesSel.size) await cargarTodo();
 }
 
 // ─── Cumplimiento de Actividades ────────────────────────────────────
