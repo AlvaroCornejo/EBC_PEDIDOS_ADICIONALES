@@ -9,7 +9,7 @@
 ::    2.  OC Ingresos Actualizacion
 ::    3.  Comparativo OC             -> MongoDB
 ::    4.  Bajas                      -> MongoDB
-::    5.  Compras Hist.              -> MongoDB
+::    5.  (retirado) Compras Hist. - ya no se importa; coleccion comprarocs eliminada
 ::    6.  Items                      -> MongoDB
 ::    7.  Recetas Planta             -> MongoDB
 ::    8.  EBC EERR (Estado de Resultados) -> MongoDB
@@ -72,11 +72,7 @@ echo [4/24] Bajas
 call "%APP%\sync-bajas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-bajas & set ERRORES=1) else echo  OK
 
-:: -- 5. Compras Historicas -> MongoDB --
-echo.
-echo [5/24] Compras Historicas
-call "%APP%\scripts\ejecutar-importacion.bat"
-if %ERRORLEVEL% NEQ 0 (echo  ERROR en importacion compras & set ERRORES=1) else echo  OK
+:: -- 5. (retirado) Compras Historicas: ya no se importa a MongoDB --
 
 :: -- 6. Items -> MongoDB --
 echo.
