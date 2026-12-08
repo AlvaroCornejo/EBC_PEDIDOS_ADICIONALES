@@ -13723,7 +13723,8 @@ async function viewVentasTurnos(container) {
     const turnos = data.turnos;
     return `<div class="card" style="padding:14px;margin-bottom:14px">
       <div style="font-weight:700;margin-bottom:8px">${esc(titulo)} — ${esc(fmtDia(d.fecha))}</div>
-      <div class="table-wrap"><table class="data-table" style="font-size:12px">
+      <div class="table-wrap"><table class="data-table" style="font-size:12px;table-layout:fixed;width:${170 + (turnos.length + 1) * 105}px">
+        <colgroup><col style="width:170px">${turnos.map(() => '<col style="width:105px">').join('')}<col style="width:105px"></colgroup>
         <thead><tr><th>Canal</th>${turnos.map(t => `<th class="text-right">${esc(TURNO_LBL[t] || t)}</th>`).join('')}<th class="text-right" style="font-weight:700">Total</th></tr></thead>
         <tbody>${data.canales.map((c, i) => {
           const f = d.filas[c], esp = c === 'OTROS' || c === 'CORTESIAS';
