@@ -15,7 +15,7 @@ const VentaTurnoDia = require('../models/VentaTurnoDia');
 
 const DRY = process.argv.includes('--dry');
 const FILE_PATH = process.argv.slice(2).find(a => !a.startsWith('--'))
-  || 'C:\Users\CORP.PROCESOS\Box\EBC\EBC AI\EBC AI BASES\EBC VENTAS\EBC VENTAS POR TURNOS DIA.xlsx';
+  || 'C:/Users/CORP.PROCESOS/Box/EBC/EBC AI/EBC AI BASES/EBC VENTAS/EBC VENTAS POR TURNOS DIA.xlsx';
 
 const cellVal = c => (c && typeof c === 'object' && !(c instanceof Date) ? c.result ?? c.text ?? '' : c);
 const str  = v => String(cellVal(v) ?? '').trim();
