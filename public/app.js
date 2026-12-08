@@ -284,6 +284,7 @@ const NAV_ITEMS = [
   { grupo: 'Finanzas', id: 'conciliacion',   label: 'Conciliación Cobranzas', icon: '🏦', roles: [ROLES.ADMIN], extraPerm: 'accesoConciliacion' },
   { grupo: 'Finanzas', id: 'caja-efectivo', label: 'Cierre de Caja', icon: '🧾', roles: [ROLES.ADMIN], extraPerm: 'rolesCajaEfectivo' },
   { grupo: 'Otros', id: 'ventas',        label: 'Ventas',          icon: '🛒', roles: [ROLES.ADMIN], extraPerm: 'accesoVentas' },
+  { grupo: 'Otros', id: 'ventas-turnos', label: 'Ventas por Turno', icon: '⏱️', roles: [ROLES.ADMIN], extraPerm: 'accesoVentas' },
   { grupo: 'Otros', id: 'planillas',     label: 'Planillas',       icon: '🧮', roles: [ROLES.ADMIN], extraPermAny: ['rolPlanilla', 'accesoPlanillas'] },
   { grupo: 'Otros', id: 'cumplimiento',  label: 'Cumplimiento',   icon: '✅', roles: [ROLES.ADMIN], extraPerm: 'accesoCumplimiento' },
   { grupo: 'Otros', id: 'admin',         label: 'Admin',           icon: '⚙️', roles: [ROLES.ADMIN] }
@@ -361,7 +362,7 @@ function navigate(view, params = {}) {
   if (view !== 'pagos') document.getElementById('pg-resumenes-footer')?.remove();
   const vc = document.getElementById('view-container');
   vc.innerHTML = '';
-  const views = { solicitar: viewSolicitar, 'mis-pedidos': viewMisPedidos, kardex: viewKardex, comentarios: viewComentarios, aprobar: viewAprobar, atender: viewAtender, precios: viewPrecios, comparativo: viewComparativo, ventas: viewVentas, 'recetas-costeo': viewCostoRecetas, bajas: viewBajas, pagos: viewPagos, planillas: viewPlanillas, 'flujo-caja': viewFlujoCaja, movimientos: viewMovimientos, pl: viewPL, conciliacion: viewConciliacion, 'saldo-banco': viewSaldoBanco, inventarios: viewInventarios, 'inventario-semanal': viewInventarioSemanal, 'costo-produccion': viewCostoProduccion, cumplimiento: viewCumplimiento, presupuesto: viewPresupuesto, 'caja-efectivo': viewCajaEfectivo, admin: viewAdmin };
+  const views = { solicitar: viewSolicitar, 'mis-pedidos': viewMisPedidos, kardex: viewKardex, comentarios: viewComentarios, aprobar: viewAprobar, atender: viewAtender, precios: viewPrecios, comparativo: viewComparativo, ventas: viewVentas, 'ventas-turnos': viewVentasTurnos, 'recetas-costeo': viewCostoRecetas, bajas: viewBajas, pagos: viewPagos, planillas: viewPlanillas, 'flujo-caja': viewFlujoCaja, movimientos: viewMovimientos, pl: viewPL, conciliacion: viewConciliacion, 'saldo-banco': viewSaldoBanco, inventarios: viewInventarios, 'inventario-semanal': viewInventarioSemanal, 'costo-produccion': viewCostoProduccion, cumplimiento: viewCumplimiento, presupuesto: viewPresupuesto, 'caja-efectivo': viewCajaEfectivo, admin: viewAdmin };
   if (!views[view]) return;
   if (PEDIDOS_TAB_IDS.includes(view)) {
     renderPedidosTabs(vc, view);
@@ -13691,6 +13692,81 @@ async function viewVentas(container) {
 
   // Carga inicial (usuarios con una sola operación): debe ir al final, tras declarar todas las consts (TDZ).
   if (operacionesSel.size) await cargarTodo();
+}
+
+// ─── Ventas por Turno (ayer y hoy, por canal y turno) ───────────────
+async function viewVentasTurnos(container) {
+  const TURNO_LBL = { DE: 'Desayuno', AL: 'Almuerzo', AL1: 'Almuerzo 1', AL2: 'Almuerzo 2', LO: 'Lonche', CE: 'Cena' };
+  const fmtMoney = v => (Number(v) || 0) ? 'S/ ' + Math.round(Number(v)).toLocaleString('es-PE') : '—';
+  const fmtDia = ymd => { const [y, m, d] = ymd.split('-'); return `${d}/${m}/${y}`; };
+  const operacionesSel = new Set();
+  let data = null;
+
+  container.innerHTML = `
+    <div class="page-header"><div class="page-title">⏱️ Ventas por Turno</div></div>
+    <div class="page-body">
+      <div class="card mb-16" style="padding:14px">
+        <div class="filter-bar" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div><label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Operación</label>
+            <div id="vtd-operacion" style="display:flex;gap:10px;flex-wrap:wrap;border:1px solid var(--border);border-radius:6px;padding:7px 10px;max-height:70px;overflow-y:auto;min-width:200px"></div>
+          </div>
+          <button class="btn btn-primary btn-sm" id="vtd-cargar">🔍 Cargar</button>
+        </div>
+      </div>
+      <div id="vtd-content"></div>
+    </div>`;
+  const root = document.getElementById('vtd-content');
+
+  const tabla = (titulo, d) => {
+    if (!d.hayDatos) return `<div class="card" style="padding:14px;margin-bottom:14px"><div style="font-weight:700">${esc(titulo)} — ${esc(fmtDia(d.fecha))}</div>
+      <div class="text-muted" style="padding:12px 0">Sin ventas cargadas para este día.</div></div>`;
+    const turnos = data.turnos;
+    return `<div class="card" style="padding:14px;margin-bottom:14px">
+      <div style="font-weight:700;margin-bottom:8px">${esc(titulo)} — ${esc(fmtDia(d.fecha))}</div>
+      <div class="table-wrap"><table class="data-table" style="font-size:12px">
+        <thead><tr><th>Canal</th>${turnos.map(t => `<th class="text-right">${esc(TURNO_LBL[t] || t)}</th>`).join('')}<th class="text-right" style="font-weight:700">Total</th></tr></thead>
+        <tbody>${data.canales.map((c, i) => {
+          const f = d.filas[c], esp = c === 'OTROS' || c === 'CORTESIAS';
+          const prev = data.canales[i - 1], sep = esp && prev !== 'OTROS' && prev !== 'CORTESIAS';
+          const st = c === 'TOTAL' ? 'font-weight:700' : esp ? `color:#b45309;background:#fffbeb;${sep ? 'border-top:2px solid var(--border);' : ''}` : '';
+          return `<tr style="${st}"><td>${esc(c)}</td>${turnos.map(t => `<td class="text-right">${fmtMoney(f.porTurno[t])}</td>`).join('')}<td class="text-right" style="font-weight:700">${fmtMoney(f.total)}</td></tr>`;
+        }).join('')}</tbody>
+      </table></div></div>`;
+  };
+
+  const render = () => {
+    if (!data) { root.innerHTML = ''; return; }
+    root.innerHTML = tabla('Hoy', data.hoy) + tabla('Ayer', data.ayer) +
+      `<div style="font-size:12px;color:var(--text-muted)">Venta neta (sin IGV ni recargo, incluye redención). El TOTAL no incluye OTROS ni CORTESIAS.</div>`;
+  };
+
+  const cargar = async () => {
+    if (!operacionesSel.size) return toast('Selecciona al menos una operación', 'error');
+    root.innerHTML = '<div class="text-muted text-center py-24">⏳ Cargando...</div>';
+    try {
+      data = await GET(`/ventas/turnos-dia?operacion=${encodeURIComponent([...operacionesSel].join(','))}`);
+      render();
+    } catch (e) { root.innerHTML = `<p style="color:red">${esc(e.message)}</p>`; }
+  };
+
+  let operaciones = [];
+  try {
+    operaciones = await GET('/ventas/turnos-dia/operaciones');
+    const cont = document.getElementById('vtd-operacion');
+    cont.innerHTML = operaciones.length ? operaciones.map(o => `
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;font-weight:normal;cursor:pointer;white-space:nowrap">
+        <input type="checkbox" class="vtd-op-chk" value="${esc(o)}" style="width:13px;height:13px;accent-color:var(--primary)"> ${esc(o)}
+      </label>`).join('') : '<span class="text-muted" style="font-size:12px">Sin datos cargados</span>';
+    if (operaciones.length === 1) { operacionesSel.add(operaciones[0]); cont.querySelector('.vtd-op-chk').checked = true; }
+  } catch (e) { root.innerHTML = `<p style="color:red">${esc(e.message)}</p>`; return; }
+
+  document.querySelectorAll('.vtd-op-chk').forEach(chk => chk.addEventListener('change', () => {
+    if (chk.checked) operacionesSel.add(chk.value); else operacionesSel.delete(chk.value);
+  }));
+  document.getElementById('vtd-cargar').addEventListener('click', cargar);
+
+  // Carga inicial al final (usuarios con una sola operación), con todo ya declarado.
+  if (operacionesSel.size) await cargar();
 }
 
 // ─── Cumplimiento de Actividades ────────────────────────────────────

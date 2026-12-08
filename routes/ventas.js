@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const VentaDiaria = require('../models/VentaDiaria');
 const TipDiario = require('../models/TipDiario');
 const VentaPronostico = require('../models/VentaPronostico');
+const VentaTurnoDia = require('../models/VentaTurnoDia');
 const { rangoDia, rangoSemana, rangoMes, rangoAnio, lunesDeLaSemana, aMedianoche, finDeDia, sumarDias } = require('../utils/ventasRangos');
 
 const router = express.Router();
@@ -361,6 +362,56 @@ router.get('/mensual', async (req, res) => {
     });
 
     res.json({ canales: canalesOrden, datos });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ── Ventas por Turno (ayer y hoy) — fuente: VentaTurnoDia (EBC VENTAS POR TURNOS DIA.xlsx) ──
+const TURNO_ORDEN = ['DE', 'AL', 'AL1', 'AL2', 'LO', 'CE'];
+const hoyLima = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date()); // YYYY-MM-DD
+const ymdMas = (ymd, n) => { const d = new Date(ymd + 'T00:00:00.000Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+router.get('/turnos-dia/operaciones', async (req, res) => {
+  try {
+    const disponibles = await VentaTurnoDia.distinct('operacion');
+    const ops = opsFilter(req.user);
+    res.json((ops === null ? disponibles : disponibles.filter(o => ops.includes(o))).sort());
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /turnos-dia?operacion=A,B — venta (neta) de ayer y hoy por canal y turno.
+// Filas: canales reales, TOTAL (sin OTROS ni CORTESIAS, igual que la consulta Ventas), OTROS y CORTESIAS.
+router.get('/turnos-dia', async (req, res) => {
+  try {
+    const operaciones = operacionesFromQuery(req);
+    if (!operaciones.length) return res.status(400).json({ error: 'Falta operacion' });
+    if (!checkOpsAccess(req.user, operaciones)) return res.status(403).json({ error: 'Sin acceso a esa operación' });
+
+    const hoy = hoyLima(), ayer = ymdMas(hoy, -1);
+    const docs = await VentaTurnoDia.find({
+      operacion: { $in: operaciones },
+      fecha: { $in: [new Date(ayer + 'T00:00:00.000Z'), new Date(hoy + 'T00:00:00.000Z')] },
+    }).lean();
+
+    const turnosSet = new Set(docs.map(d => d.turno));
+    const turnos = [...TURNO_ORDEN.filter(t => turnosSet.has(t)), ...[...turnosSet].filter(t => !TURNO_ORDEN.includes(t)).sort()];
+    const canalesReales = [...new Set(docs.filter(d => d.tipoDocumento === 'VENTA' && d.canal !== 'OTROS').map(d => d.canal))].sort();
+    const hayOtros = docs.some(d => d.tipoDocumento === 'VENTA' && d.canal === 'OTROS');
+    const hayCortesias = docs.some(d => d.tipoDocumento === 'CORTESIA');
+    const canales = ['TOTAL', ...canalesReales, ...(hayOtros ? ['OTROS'] : []), ...(hayCortesias ? ['CORTESIAS'] : [])];
+
+    const dia = ymd => {
+      const f = docs.filter(d => d.fecha.toISOString().slice(0, 10) === ymd);
+      const filas = {};
+      canales.forEach(c => { filas[c] = { total: 0, porTurno: Object.fromEntries(turnos.map(t => [t, 0])) }; });
+      const sumar = (c, d) => { filas[c].porTurno[d.turno] += d.venta; filas[c].total += d.venta; };
+      f.forEach(d => {
+        if (d.tipoDocumento === 'CORTESIA') { if (filas.CORTESIAS) sumar('CORTESIAS', d); return; }
+        if (filas[d.canal]) sumar(d.canal, d);
+        if (d.canal !== 'OTROS') sumar('TOTAL', d);
+      });
+      return { fecha: ymd, hayDatos: f.length > 0, filas };
+    };
+    res.json({ turnos, canales, ayer: dia(ayer), hoy: dia(hoy) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

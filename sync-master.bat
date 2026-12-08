@@ -29,6 +29,7 @@
 ::    22. Ventas (EBC VENTAS.xlsx, reemplaza todo)                 -> MongoDB
 ::    23. Cobranza Efectivo ERP (EBC COBRANZA EFECTIVO.xlsx, reemplaza todo) -> MongoDB
 ::    24. Kardex desde Odoo (XML-RPC, solo lectura, reemplaza todo) -> MongoDB
+::    25. Ventas por Turnos del dia (EBC VENTAS POR TURNOS DIA.xlsx, reemplaza todo) -> MongoDB
 :: ============================================================
 
 setlocal
@@ -50,25 +51,25 @@ echo ============================================================
 
 :: -- 1. Sync Excel ADICIONALES --
 echo.
-echo [1/24] Sync Excel Pedidos (ADICIONALES + git push)
+echo [1/25] Sync Excel Pedidos (ADICIONALES + git push)
 call "%APP%\sync-excel.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-excel & set ERRORES=1) else echo  OK
 
 :: -- 2. OC Ingresos Actualizacion --
 echo.
-echo [2/24] OC Ingresos Actualizacion
+echo [2/25] OC Ingresos Actualizacion
 call "%APP%\sync-oc-ingresos.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-oc-ingresos & set ERRORES=1) else echo  OK
 
 :: -- 3. Comparativo OC -> MongoDB --
 echo.
-echo [3/24] Comparativo OC
+echo [3/25] Comparativo OC
 call "%APP%\sync-comparativo.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-comparativo & set ERRORES=1) else echo  OK
 
 :: -- 4. Bajas -> MongoDB --
 echo.
-echo [4/24] Bajas
+echo [4/25] Bajas
 call "%APP%\sync-bajas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-bajas & set ERRORES=1) else echo  OK
 
@@ -76,117 +77,123 @@ if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-bajas & set ERRORES=1) else echo  OK
 
 :: -- 6. Items -> MongoDB --
 echo.
-echo [6/24] Items
+echo [6/25] Items
 call "%APP%\sync-items.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-items & set ERRORES=1) else echo  OK
 
 :: -- 7. Recetas Planta -> MongoDB --
 echo.
-echo [7/24] Recetas Planta
+echo [7/25] Recetas Planta
 call "%APP%\sync-recetas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-recetas & set ERRORES=1) else echo  OK
 
 :: -- 8. EBC EERR (Estado de Resultados) -> MongoDB --
 echo.
-echo [8/24] EBC EERR - Estado de Resultados
+echo [8/25] EBC EERR - Estado de Resultados
 call "%APP%\sync-eerr.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-eerr ^& set ERRORES=1) else echo  OK
 
 :: -- 9. EBC EERR Costo de Venta (Detalle) -> MongoDB --
 echo.
-echo [9/24] EBC EERR Costo de Venta - Detalle
+echo [9/25] EBC EERR Costo de Venta - Detalle
 call "%APP%\sync-costoventa.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-costoventa & set ERRORES=1) else echo  OK
 
 :: -- 10. Conciliacion de Cobranzas (EECC + Cobranza + TC) -> MongoDB --
 echo.
-echo [10/24] Conciliacion de Cobranzas
+echo [10/25] Conciliacion de Cobranzas
 call "%APP%\sync-conciliacion.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-conciliacion ^& set ERRORES=1) else echo  OK
 
 :: -- 11. Costeo de Recetas -> MongoDB --
 echo.
-echo [11/24] Costeo de Recetas
+echo [11/25] Costeo de Recetas
 call "%APP%\sync-recetas-costeo.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-recetas-costeo & set ERRORES=1) else echo  OK
 
 :: -- 12. Flujo de Caja -> MongoDB --
 echo.
-echo [12/24] Flujo de Caja
+echo [12/25] Flujo de Caja
 call "%APP%\sync-flujo-caja.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-flujo-caja & set ERRORES=1) else echo  OK
 
 :: -- 13. Tipo de Cambio (SUNAT) -> MongoDB --
 echo.
-echo [13/24] Tipo de Cambio
+echo [13/25] Tipo de Cambio
 call "%APP%\sync-tipo-cambio.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-tipo-cambio & set ERRORES=1) else echo  OK
 
 :: -- 14. EBC Pagos (promedios) -> MongoDB --
 echo.
-echo [14/24] EBC Pagos - Promedios
+echo [14/25] EBC Pagos - Promedios
 call "%APP%\sync-pagos-promedios.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-pagos-promedios & set ERRORES=1) else echo  OK
 
 :: -- 15. EBC Adelantos (Por Rendir) -> MongoDB --
 echo.
-echo [15/24] EBC Adelantos - Por Rendir
+echo [15/25] EBC Adelantos - Por Rendir
 call "%APP%\sync-adelantos.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-adelantos & set ERRORES=1) else echo  OK
 
 :: -- 16. EBC Programacion (por sociedad, solo martes) -> MongoDB --
 echo.
-echo [16/24] EBC Programacion - por sociedad (solo martes)
+echo [16/25] EBC Programacion - por sociedad (solo martes)
 call "%APP%\sync-programacion.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-programacion & set ERRORES=1) else echo  OK
 
 :: -- 17. Saldos Bancarios (carpeta Descargas, archivos "movimiento*" de hoy) -> MongoDB --
 echo.
-echo [17/24] Saldos Bancarios
+echo [17/25] Saldos Bancarios
 call "%APP%\sync-saldo-banco.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-saldo-banco & set ERRORES=1) else echo  OK
 
 :: -- 18. Inventarios Diarios (reemplaza todo) -> MongoDB --
 echo.
-echo [18/24] Inventarios Diarios
+echo [18/25] Inventarios Diarios
 call "%APP%\sync-inventario-diario.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-inventario-diario & set ERRORES=1) else echo  OK
 
 :: -- 19. EBC Items (Maestro + Por Operacion, reemplaza todo) -> MongoDB --
 echo.
-echo [19/24] EBC Items
+echo [19/25] EBC Items
 call "%APP%\sync-ebc-items.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-ebc-items & set ERRORES=1) else echo  OK
 
 :: -- 20. Inventario Semanal (reemplaza todo) -> MongoDB --
 echo.
-echo [20/24] Inventario Semanal
+echo [20/25] Inventario Semanal
 call "%APP%\sync-inventario-semanal.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-inventario-semanal & set ERRORES=1) else echo  OK
 
 :: -- 21. Costo de Produccion planta (reemplaza el anio) -> MongoDB --
 echo.
-echo [21/24] Costo de Produccion
+echo [21/25] Costo de Produccion
 call "%APP%\sync-costo-produccion.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-costo-produccion & set ERRORES=1) else echo  OK
 
 :: -- 22. Ventas (reemplaza todo) -> MongoDB --
 echo.
-echo [22/24] Ventas
+echo [22/25] Ventas
 call "%APP%\sync-ventas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-ventas & set ERRORES=1) else echo  OK
 
 :: -- 23. Cobranza Efectivo ERP (reemplaza todo) -> MongoDB --
 echo.
-echo [23/24] Cobranza Efectivo ERP
+echo [23/25] Cobranza Efectivo ERP
 call "%APP%\sync-cobranza-efectivo.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-cobranza-efectivo & set ERRORES=1) else echo  OK
 
 :: -- 24. Kardex desde Odoo (solo lectura, reemplaza todo) -> MongoDB --
 echo.
-echo [24/24] Kardex Odoo
+echo [24/25] Kardex Odoo
 call "%APP%\sync-kardex-odoo.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-kardex-odoo & set ERRORES=1) else echo  OK
+
+:: -- 25. Ventas por Turnos del dia (reemplaza todo) -> MongoDB --
+echo.
+echo [25/25] Ventas por Turnos (dia)
+call "%APP%\sync-ventas-turnos-dia.bat"
+if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-ventas-turnos-dia & set ERRORES=1) else echo  OK
 
 :: -- Resumen --
 echo.
