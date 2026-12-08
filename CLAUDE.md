@@ -89,7 +89,7 @@ todas las operaciones de esas sociedades (ver `showUserModal` en `public/app.js`
 |-----------|--------|--------|------------|
 | Item | `scripts/syncItems.js` (vía `sync-items.bat`) | data/*ADICIONALES.xlsx | diario |
 | ItemVenta | `scripts/syncItems.js` (vía `sync-items.bat`) | data/EBC ITEMS_VENTA.xlsx | diario |
-| CompraPareto / CompraRoc | `scripts/importCompras.js` | EBC COMPRAS HISTORICAS.xlsx | semanal |
+| ~~CompraPareto / CompraRoc~~ (retirado, Sesión 33) | `scripts/importCompras.js` | EBC COMPRAS HISTORICAS.xlsx | semanal |
 | ComparativoOC | `scripts/importComparativoOC.js` | COMPARATIVO OC INGRESOS.xlsx | diario |
 | KardexBajaVenta | `scripts/importBajas.js` | data/*ADICIONALES.xlsx | diario |
 | RecetaCosteo / RecetaCosteoDetalle | `scripts/importRecetasCosteo.js` (vía `sync-recetas-costeo.bat`) | EBC RECETAS.xlsx | diario |
@@ -1974,3 +1974,61 @@ el servidor real antes de dar el módulo por validado.
   `DepositoBanco.turnoVigenteId` (el turno ABIERTO al momento de registrar
   el depósito) en vez de `cubre[]`; depósitos de antes de ese campo
   mantienen el criterio viejo como compatibilidad.
+
+### Sesión 33 — Ventas por Turno (módulo nuevo) + ajustes de Ventas/PL + retiro de Compras Históricas
+
+**Ventas por Turno** — consulta nueva, de solo lectura, que muestra la venta de **ayer y hoy por
+canal y turno**. Fuente: `EBC VENTAS POR TURNOS DIA.xlsx` (hoja `DOCUMENTOS`, **un documento de
+venta por fila**, solo los días recientes), servidor
+`C:\Users\CORP.PROCESOS\Box\EBC\EBC AI\EBC AI BASES\EBC VENTAS\`. Columnas usadas (por
+nombre, no posición): `OPERACION, CANAL, FECHA, TURNO, TOTAL NETA, INCLUIR, GRUPO, TIPODOCUMENTO`.
+- **Qué se suma**: `TOTAL NETA` = Neto (sin IGV ni recargo) + redención neta. Solo filas con `INCLUIR = S`.
+  Una fila es **CORTESIA** si `GRUPO = CO` o `TIPODOCUMENTO = CORTESIA`; el resto es VENTA.
+- **Turnos**: `DE` Desayuno, `AL` Almuerzo, `AL1`/`AL2` Almuerzo 1 y 2 (hoy solo AASI), `LO` Lonche, `CE` Cena —
+  orden fijo `DE, AL, AL1, AL2, LO, CE`; un código nuevo cae al final sin tocar código.
+- **Filas de la tabla**: canales reales, `TOTAL` (**sin OTROS ni CORTESIAS**, mismo criterio que la
+  consulta Ventas), `OTROS` y `CORTESIAS` (de otro color, al final).
+- **Modelo** `VentaTurnoDia` `{operacion, fecha, canal, turno, tipoDocumento: VENTA|CORTESIA, venta, tickets}` —
+  se guarda **ya agregado** (~100 registros por 3 días; no las 1,500 filas) y se **reemplaza todo** en cada
+  import (sin historia propia). `fecha` = medianoche UTC del día.
+- **Import**: `scripts/importVentasTurnosDia.js` (+ `sync-ventas-turnos-dia.bat`, **paso 25/25 de
+  `sync-master.bat`**; los pasos pasaron de `/24` a `/25`). `--dry` muestra el resumen sin tocar MongoDB. No
+  reemplaza si el Excel no trae filas válidas. **La ruta por defecto usa `/` (`C:/Users/CORP.PROCESOS/...`)**:
+  con backslashes dentro de un string JS (`'C:\Users...'`) se pierden y el script no encuentra el archivo
+  (bug real encontrado en el primer despliegue).
+- **Backend**: se agregó a `routes/ventas.js` (mismo mount `/api/ventas`, **mismo acceso que Ventas**:
+  `accesoVentas` + `operations`, ADMIN ve todo): `GET /turnos-dia/operaciones` y `GET /turnos-dia?operacion=A,B`
+  → `{turnos, canales, ayer:{fecha,hayDatos,filas}, hoy:{...}}`. "Hoy"/"ayer" se calculan con la
+  **fecha de Lima** (`Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'})`), no la del servidor (UTC en
+  DigitalOcean).
+- **Frontend** (`public/app.js`): nav `ventas-turnos` ("Ventas por Turno", ⏱️, grupo Otros, mismo `extraPerm:
+  accesoVentas`) → `viewVentasTurnos`: selector de Operación (multi; con una sola se marca sola) + dos
+  tarjetas, Hoy y Ayer, canal × turno + Total. Un día sin datos muestra "Sin ventas cargadas".
+- **Limitación conocida**: `sync-master.bat` corre una vez al día (6 AM), así que a esa hora "Hoy" sale
+  vacío o casi. Para ver el día en curso hay que programar `sync-ventas-turnos-dia.bat` en una tarea más
+  frecuente (el Excel sí se actualiza durante el día).
+- Puesta en producción: en CORPSERV-PRUEBA `git pull origin main` + `sync-ventas-turnos-dia.bat`
+  (validado: 1,491 filas → 108 registros, fechas 2026-12-05 → 2026-12-07).
+
+**Otros cambios de esta sesión**
+- **Ventas**: se quitaron los gráficos (solo tablas; `vistaDe()` devuelve siempre `'tabla'`, el código de
+  gráficos y `ventasCharts.js` siguen porque Pronóstico los usa). Las etiquetas de semana usan **getters UTC**:
+  el servidor manda el lunes como medianoche UTC y en hora de Lima `getDate()` daba el domingo anterior (la
+  semana del 23/11 salía "22/11"). Bug **TDZ** corregido: `viewVentas` esperaba la carga inicial (usuarios
+  con una sola operación) *antes* de declarar `estiloFila`, y fallaba con "can't access lexical declaration
+  'estiloFila' before initialization"; la carga inicial ahora se dispara al final de la función (mismo
+  patrón en `viewVentasTurnos`).
+- **PL — botón "📥 Base detallada"**: `GET /api/eerr/base?periodoDesde&periodoHasta&unidades` genera en el
+  servidor (exceljs, **streaming**) un .xlsx con **cada asiento sin agrupar** de `Eerr` (Periodo, Sociedad, Sede,
+  Unidad, Grupo, Cuenta, Nombre cuenta, AD, Descripción AD, Persona, Factura, Soles) para el período y las sedes
+  marcadas. Mismo scoping de sedes que `/resumen`; sin sedes → 400.
+- **Compras Históricas retiradas**: el paso 5 de `sync-master.bat` (`scripts/ejecutar-importacion.bat` →
+  `importCompras.js`) se quitó y la colección **`comprarocs` se dropeó** en MongoDB (139,523 docs, 64 MB; la
+  base pasó de 374 a ~308 MB de los 512 MB de Atlas). **Precios de Compra ya no tiene historial de precios**
+  (leía solo esa colección) y `CompraPareto`/`ITEMS` de ese Excel dejan de actualizarse (conservan lo último
+  importado). El modelo `CompraRoc` y `routes/compras.js` siguen en el código: la colección se recrea vacía al
+  arrancar. Si se retoma, hay que volver a poner el paso en `sync-master.bat` y correr `importCompras.js`.
+- **Uso de espacio en Atlas (03/12/2026)**: ~374 MB de 512 MB antes del drop; los **índices pesan más que los
+  datos** (265 vs 110 MB). Mayores: `comprarocs` 64 MB (ya dropeada), `ventadiarias` 48 MB (120 mil docs, 34 MB de
+  índices), **`costoventas` 38 MB con 0 documentos** (alimenta el detalle por operación/ítem del PL — revisar
+  `sync-costoventa.bat`), `eerrs` 34 MB. `itemsmaestros` (20 MB, 10,131 docs) sigue sin modelo en este repo.
