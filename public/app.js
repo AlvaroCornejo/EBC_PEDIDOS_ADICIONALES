@@ -13738,7 +13738,7 @@ async function viewVentasTurnos(container) {
   const render = () => {
     if (!data) { root.innerHTML = ''; return; }
     root.innerHTML = tabla('Hoy', data.hoy) + tabla('Ayer', data.ayer) +
-      `<div style="font-size:12px;color:var(--text-muted)">Venta neta (sin IGV ni recargo, incluye redención). El TOTAL no incluye OTROS ni CORTESIAS.</div>`;
+      `<div style="font-size:12px;color:var(--text-muted)">Venta bruta (con IGV y recargo) más redención. El TOTAL no incluye OTROS ni CORTESIAS.</div>`;
   };
 
   const cargar = async () => {

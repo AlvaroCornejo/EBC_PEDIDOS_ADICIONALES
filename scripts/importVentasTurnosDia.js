@@ -1,7 +1,7 @@
 /**
  * Importación de "EBC VENTAS POR TURNOS DIA.xlsx" (hoja DOCUMENTOS: un documento de venta por fila)
  * a MongoDB, colección VentaTurnoDia. Agrega por operación + fecha + canal + turno + tipo (VENTA o
- * CORTESIA) y REEMPLAZA todo en cada corrida (el Excel solo trae los días recientes).
+ * CORTESIA; venta = TOTAL BRUTA, bruto + redención bruta) y REEMPLAZA todo en cada corrida (el Excel solo trae los días recientes).
  * Solo reemplaza si el Excel trae filas válidas (no borra lo existente con un archivo vacío).
  *
  * Uso: node scripts/importVentasTurnosDia.js [ruta_excel] [--dry]   (--dry: solo muestra el resumen, no toca MongoDB)
@@ -30,7 +30,7 @@ const norm = s => String(s ?? '').trim().toUpperCase();
 
   const header = {};
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => { header[norm(cellVal(cell.value))] = col; });
-  const COL = { operacion: 'OPERACION', canal: 'CANAL', fecha: 'FECHA', turno: 'TURNO', neta: 'TOTAL NETA', incluir: 'INCLUIR', grupo: 'GRUPO', tipo: 'TIPODOCUMENTO' };
+  const COL = { operacion: 'OPERACION', canal: 'CANAL', fecha: 'FECHA', turno: 'TURNO', neta: 'TOTAL BRUTA', incluir: 'INCLUIR', grupo: 'GRUPO', tipo: 'TIPODOCUMENTO' };
   const falt = Object.entries(COL).filter(([, n]) => header[n] === undefined).map(([, n]) => n);
   if (falt.length) throw new Error(`Faltan columnas en la hoja ${ws.name}: ${falt.join(', ')}`);
 
