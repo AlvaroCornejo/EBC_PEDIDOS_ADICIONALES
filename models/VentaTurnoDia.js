@@ -11,6 +11,7 @@ const schema = new mongoose.Schema({
   turno:         String,
   tipoDocumento: String,
   venta:         { type: Number, default: 0 },
+  redencion:     { type: Number, default: 0 },   // parte de `venta` que es redención bruta (para poder excluirla)
   tickets:       { type: Number, default: 0 },
 });
 schema.index({ operacion: 1, fecha: 1 });

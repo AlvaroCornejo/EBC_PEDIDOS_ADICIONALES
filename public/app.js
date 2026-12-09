@@ -13710,6 +13710,9 @@ async function viewVentasTurnos(container) {
           <div><label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Operación</label>
             <div id="vtd-operacion" style="display:flex;gap:10px;flex-wrap:wrap;border:1px solid var(--border);border-radius:6px;padding:7px 10px;max-height:70px;overflow-y:auto;min-width:200px"></div>
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:normal;cursor:pointer;padding-bottom:8px">
+            <input type="checkbox" id="vtd-redencion" checked style="width:14px;height:14px;accent-color:var(--primary)"> Incluir redención
+          </label>
           <button class="btn btn-primary btn-sm" id="vtd-cargar">🔍 Cargar</button>
         </div>
       </div>
@@ -13717,6 +13720,7 @@ async function viewVentasTurnos(container) {
     </div>`;
   const root = document.getElementById('vtd-content');
 
+  const conRed = () => document.getElementById('vtd-redencion')?.checked !== false;
   const tabla = (titulo, d) => {
     if (!d.hayDatos) return `<div class="card" style="padding:14px;margin-bottom:14px"><div style="font-weight:700">${esc(titulo)} — ${esc(fmtDia(d.fecha))}</div>
       <div class="text-muted" style="padding:12px 0">Sin ventas cargadas para este día.</div></div>`;
@@ -13730,7 +13734,8 @@ async function viewVentasTurnos(container) {
           const f = d.filas[c], esp = c === 'OTROS' || c === 'CORTESIAS';
           const prev = data.canales[i - 1], sep = esp && prev !== 'OTROS' && prev !== 'CORTESIAS';
           const st = c === 'TOTAL' ? 'font-weight:700' : esp ? `color:#b45309;background:#fffbeb;${sep ? 'border-top:2px solid var(--border);' : ''}` : '';
-          return `<tr style="${st}"><td>${esc(c)}</td>${turnos.map(t => `<td class="text-right">${fmtMoney(f.porTurno[t])}</td>`).join('')}<td class="text-right" style="font-weight:700">${fmtMoney(f.total)}</td></tr>`;
+          const pt = conRed() ? f.porTurno : (f.porTurnoSin || f.porTurno), tot = conRed() ? f.total : (f.totalSin ?? f.total);
+          return `<tr style="${st}"><td>${esc(c)}</td>${turnos.map(t => `<td class="text-right">${fmtMoney(pt[t])}</td>`).join('')}<td class="text-right" style="font-weight:700">${fmtMoney(tot)}</td></tr>`;
         }).join('')}</tbody>
       </table></div></div>`;
   };
@@ -13738,7 +13743,7 @@ async function viewVentasTurnos(container) {
   const render = () => {
     if (!data) { root.innerHTML = ''; return; }
     root.innerHTML = tabla('Hoy', data.hoy) + tabla('Ayer', data.ayer) +
-      `<div style="font-size:12px;color:var(--text-muted)">Venta bruta (con IGV y recargo) más redención. El TOTAL no incluye OTROS ni CORTESIAS.</div>`;
+      `<div style="font-size:12px;color:var(--text-muted)">Venta bruta (con IGV y recargo)${conRed() ? ' más redención' : ', sin redención'}. El TOTAL no incluye OTROS ni CORTESIAS.</div>`;
   };
 
   const cargar = async () => {
@@ -13765,6 +13770,7 @@ async function viewVentasTurnos(container) {
     if (chk.checked) operacionesSel.add(chk.value); else operacionesSel.delete(chk.value);
   }));
   document.getElementById('vtd-cargar').addEventListener('click', cargar);
+  document.getElementById('vtd-redencion').addEventListener('change', render);
 
   // Carga inicial al final (usuarios con una sola operación), con todo ya declarado.
   if (operacionesSel.size) await cargar();

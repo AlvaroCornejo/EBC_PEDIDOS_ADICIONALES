@@ -30,7 +30,7 @@ const norm = s => String(s ?? '').trim().toUpperCase();
 
   const header = {};
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => { header[norm(cellVal(cell.value))] = col; });
-  const COL = { operacion: 'OPERACION', canal: 'CANAL', fecha: 'FECHA', turno: 'TURNO', neta: 'TOTAL BRUTA', incluir: 'INCLUIR', grupo: 'GRUPO', tipo: 'TIPODOCUMENTO' };
+  const COL = { operacion: 'OPERACION', canal: 'CANAL', fecha: 'FECHA', turno: 'TURNO', neta: 'TOTAL BRUTA', redencion: 'REDENCION BRUTA', incluir: 'INCLUIR', grupo: 'GRUPO', tipo: 'TIPODOCUMENTO' };
   const falt = Object.entries(COL).filter(([, n]) => header[n] === undefined).map(([, n]) => n);
   if (falt.length) throw new Error(`Faltan columnas en la hoja ${ws.name}: ${falt.join(', ')}`);
 
@@ -48,8 +48,8 @@ const norm = s => String(s ?? '').trim().toUpperCase();
     const esCortesia = norm(str(g(COL.grupo))) === 'CO' || norm(str(g(COL.tipo))) === 'CORTESIA';
     const tipoDocumento = esCortesia ? 'CORTESIA' : 'VENTA';
     const k = [operacion, fecha.toISOString().slice(0, 10), canal, turno, tipoDocumento].join('|');
-    const a = acc.get(k) || { operacion, fecha: new Date(fecha.toISOString().slice(0, 10) + 'T00:00:00.000Z'), canal, turno, tipoDocumento, venta: 0, tickets: 0 };
-    a.venta += num(g(COL.neta)); a.tickets += 1;
+    const a = acc.get(k) || { operacion, fecha: new Date(fecha.toISOString().slice(0, 10) + 'T00:00:00.000Z'), canal, turno, tipoDocumento, venta: 0, redencion: 0, tickets: 0 };
+    a.venta += num(g(COL.neta)); a.redencion += num(g(COL.redencion)); a.tickets += 1;
     acc.set(k, a);
   });
 

@@ -402,8 +402,14 @@ router.get('/turnos-dia', async (req, res) => {
     const dia = ymd => {
       const f = docs.filter(d => d.fecha.toISOString().slice(0, 10) === ymd);
       const filas = {};
-      canales.forEach(c => { filas[c] = { total: 0, porTurno: Object.fromEntries(turnos.map(t => [t, 0])) }; });
-      const sumar = (c, d) => { filas[c].porTurno[d.turno] += d.venta; filas[c].total += d.venta; };
+      const ceros = () => Object.fromEntries(turnos.map(t => [t, 0]));
+      // total/porTurno = con redención; totalSin/porTurnoSin = sin redención (venta - redencion)
+      canales.forEach(c => { filas[c] = { total: 0, porTurno: ceros(), totalSin: 0, porTurnoSin: ceros() }; });
+      const sumar = (c, d) => {
+        const sin = d.venta - (d.redencion || 0);
+        filas[c].porTurno[d.turno] += d.venta; filas[c].total += d.venta;
+        filas[c].porTurnoSin[d.turno] += sin;  filas[c].totalSin += sin;
+      };
       f.forEach(d => {
         if (d.tipoDocumento === 'CORTESIA') { if (filas.CORTESIAS) sumar('CORTESIAS', d); return; }
         if (filas[d.canal]) sumar(d.canal, d);
