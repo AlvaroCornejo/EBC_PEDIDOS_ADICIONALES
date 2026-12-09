@@ -16808,7 +16808,7 @@ async function exportarExcel(pedidos, gestion = '') {
   if (btn) { btn.disabled = false; btn.textContent = '📥 Excel'; }
 }
 
-function imprimirPedidos(pedidos, titulo = 'EBC — Pedidos Adicionales', gestion = '') {
+function imprimirPedidos(pedidos, titulo = 'CONSULTA OPERACIONES — Pedidos Adicionales', gestion = '') {
   if (!pedidos.length) { toast('No hay datos para imprimir', 'error'); return; }
 
   const filas = pedidos.flatMap(p => {
