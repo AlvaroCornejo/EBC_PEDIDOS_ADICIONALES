@@ -1,131 +1,100 @@
 /**
- * Script de importación de datos de compras históricas a MongoDB.
- * Ejecutar UNA VEZ (o cuando se actualice el archivo Excel):
+ * Importación de compras a MongoDB (Precios de Compra): CompraItem, CompraPareto y CompraRoc.
+ * Fuente: "EBC COMPRAS SPRING ODOO.xlsx" (hojas ITEMS, BASE_PARETO y ROC). Trae el histórico de Spring
+ * (hasta 31/10/2026) más las recepciones de compra de Odoo (desde 01/11/2026); la columna FUENTE de ROC
+ * indica el origen. Reemplaza al antiguo "EBC COMPRAS HISTORICAS.xlsx" (no cargar los dos: duplicaría).
  *
- *   node scripts/importCompras.js "C:\ruta\al\archivo.xlsx"
+ *   node scripts/importCompras.js [ruta_excel] [--dry]
  *
- * Requiere que MONGODB_URI esté en .env o como variable de entorno.
+ * El ITEM se guarda como TEXTO: Odoo trae productos con varios códigos ("100, 8114") o con código
+ * alfanumérico ("01-002", "ODOO-123"). Las hojas se identifican por su cabecera (no por nombre) y se leen
+ * en streaming (exceljs no puede abrir este libro de forma normal por sus tablas).
+ * Solo reemplaza cada colección si el Excel trae filas válidas.
  */
-
 require('dotenv').config();
 const dns = require('dns');
 dns.setServers(['8.8.8.8', '8.8.4.4']); // Google DNS — evita bloqueo SRV del router
 const mongoose = require('mongoose');
 const ExcelJS  = require('exceljs');
-const path     = require('path');
 
 const CompraItem   = require('../models/CompraItem');
 const CompraPareto = require('../models/CompraPareto');
 const CompraRoc    = require('../models/CompraRoc');
 
-const FILE_PATH = process.argv[2]
-  || 'C:\\Users\\CORP.PROCESOS\\Box\\EBC\\EBC AI\\EBC AI BASES\\EBC COMPRAS\\EBC COMPRAS HISTORICAS.xlsx';
+const DRY = process.argv.includes('--dry');
+const FILE_PATH = process.argv.slice(2).find(a => !a.startsWith('--'))
+  || 'C:/Users/CORP.PROCESOS/Box/EBC/EBC AI/EBC AI BASES/EBC COMPRAS/EBC COMPRAS SPRING ODOO.xlsx';
+const BATCH = 5000;
 
-const BATCH = 5000; // filas por lote al insertar ROC
+const cv  = v => (v && typeof v === 'object' && !(v instanceof Date) ? (v.result ?? v.text ?? (v.richText ? v.richText.map(t => t.text).join('') : '')) : v);
+const str = v => { const x = cv(v); return x == null ? '' : String(x).trim(); };
+const num = v => { const n = Number(cv(v)); return Number.isFinite(n) ? n : 0; };
+const fechaDe = v => {
+  const x = cv(v);
+  if (x instanceof Date) return isNaN(x) ? null : x;
+  if (typeof x === 'number') return new Date(Date.UTC(1899, 11, 30) + Math.round(x) * 86400000); // serial de Excel
+  if (x) { const d = new Date(x); return isNaN(d) ? null : d; }
+  return null;
+};
 
-async function main() {
-  console.log(`\nArchivo: ${FILE_PATH}`);
-  console.log('Conectando a MongoDB...');
-  await mongoose.connect(process.env.MONGODB_URI);
-  console.log('Conectado.\n');
-
-  const wb = new ExcelJS.Workbook();
-  console.log('Leyendo Excel (puede tardar unos segundos)...');
-  await wb.xlsx.readFile(FILE_PATH);
-  console.log('Excel cargado.\n');
-
-  // ── ITEMS ────────────────────────────────────────────────────────
-  console.log('Importando hoja ITEMS...');
-  const wsItems = wb.getWorksheet('ITEMS');
-  const items = [];
-  wsItems.eachRow((row, i) => {
-    if (i === 1) return; // encabezado
-    const itemVal = row.getCell(1).value;
-    if (!itemVal) return;
-    items.push({
-      item:         typeof itemVal === 'object' ? itemVal?.result ?? itemVal : Number(itemVal),
-      nombre:       String(row.getCell(2).value || '').trim(),
-      grupoCompra:  String(row.getCell(3).value || '').trim(),
-      grupo:        String(row.getCell(4).value || '').trim(),
-      grupoFamilia: String(row.getCell(5).value || '').trim(),
-    });
-  });
-  await CompraItem.deleteMany({});
-  await CompraItem.insertMany(items, { ordered: false });
-  console.log(`  ✓ ${items.length} items importados.\n`);
-
-  // ── BASE_PARETO ──────────────────────────────────────────────────
-  console.log('Importando hoja BASE_PARETO...');
-  const wsPareto = wb.getWorksheet('BASE_PARETO');
-  const pareto = [];
-  if (wsPareto) {
-    wsPareto.eachRow((row, i) => {
-      if (i === 1) return;
-      const oper = row.getCell(1).value;   // col 1 = OPERACION
-      const item = row.getCell(2).value;
-      const bp   = row.getCell(3).value;
-      if (!oper || !item) return;
-      pareto.push({
-        operacion:  String(typeof oper === 'object' ? oper?.result ?? oper : oper).trim(),
-        item:       Number(typeof item === 'object' ? item?.result ?? item : item),
-        basePareto: Number(typeof bp   === 'object' ? bp?.result   ?? bp   : bp) || 0,
-      });
-    });
-  }
-  // Solo reemplazar si el Excel trae datos — evita borrar datos existentes con un Excel incompleto
-  const paretoExistente = await CompraPareto.countDocuments();
-  if (pareto.length > 0) {
-    await CompraPareto.deleteMany({});
-    await CompraPareto.insertMany(pareto, { ordered: false });
-    console.log(`  ✓ ${pareto.length} registros Pareto importados.\n`);
-  } else {
-    console.log(`  ⚠ Hoja BASE_PARETO vacía — se conservan ${paretoExistente} registros existentes.\n`);
-  }
-
-  // ── ROC (tabla grande) ───────────────────────────────────────────
-  console.log('Importando hoja ROC (316K filas, paciencia)...');
-  const wsRoc = wb.getWorksheet('ROC');
-  const rows  = [];
-  if (wsRoc) {
-    wsRoc.eachRow((row, i) => {
-      if (i === 1) return;
-      const soc  = row.getCell(1).value;
-      const item = row.getCell(4).value;
-      const fRaw = row.getCell(5).value;
-      if (!soc || !item) return;
-      const fecha = fRaw instanceof Date ? fRaw : (fRaw ? new Date(fRaw) : null);
-      if (!fecha || isNaN(fecha)) return;
-      rows.push({
-        sociedad:  String(typeof soc  === 'object' ? soc?.result  ?? soc  : soc).trim(),
-        operacion: String(row.getCell(2).value || '').trim(),
-        almacen:   String(row.getCell(3).value || '').trim(),
-        item:      Number(typeof item === 'object' ? item?.result ?? item : item),
-        fecha,
-        importe:   Number(row.getCell(6).value) || 0,
-        cantidad:  Number(row.getCell(7).value) || 0,
-      });
-    });
-  }
-  // Solo reemplazar si el Excel trae datos — evita borrar datos existentes con un Excel incompleto
-  const rocExistente = await CompraRoc.countDocuments();
-  if (rows.length > 0) {
-    await CompraRoc.deleteMany({});
-    let imported = 0;
-    for (let i = 0; i < rows.length; i += BATCH) {
-      await CompraRoc.insertMany(rows.slice(i, i + BATCH), { ordered: false });
-      imported += Math.min(BATCH, rows.length - i);
-      process.stdout.write(`\r  ${imported.toLocaleString()} / ${rows.length.toLocaleString()} filas`);
+async function leerHojas() {
+  const items = [], pareto = [], roc = [];
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(FILE_PATH, { sharedStrings: 'cache', hyperlinks: 'ignore', worksheets: 'emit', styles: 'ignore' });
+  for await (const ws of reader) {
+    let tipo = null;
+    for await (const row of ws) {
+      const v = row.values; // base 1
+      if (row.number === 1) {
+        const h = [1, 2, 3, 4].map(i => str(v[i]).toUpperCase());
+        if (h[0] === 'ITEM' && h[1] === 'NOMBRE' && h[2] === 'GRUPO_COMPRA') tipo = 'items';
+        else if (h[0] === 'OPERACION' && h[1] === 'ITEM' && h[2] === 'BASE_PARETO') tipo = 'pareto';
+        else if (h[0] === 'SOCIEDAD' && h[1] === 'OPERACION' && h[3] === 'ITEM') tipo = 'roc';
+        if (!tipo) break; // hoja que no interesa (PARAMETROS, CAMBIOS_VS_SPRING, ...)
+        continue;
+      }
+      if (tipo === 'items') {
+        const item = str(v[1]); if (!item) continue;
+        items.push({ item, nombre: str(v[2]), grupoCompra: str(v[3]), grupo: str(v[4]), grupoFamilia: str(v[5]) });
+      } else if (tipo === 'pareto') {
+        const operacion = str(v[1]), item = str(v[2]); if (!operacion || !item) continue;
+        pareto.push({ operacion, item, basePareto: num(v[3]) });
+      } else if (tipo === 'roc') {
+        const sociedad = str(v[1]), item = str(v[4]), fecha = fechaDe(v[5]);
+        if (!sociedad || !item || !fecha) continue;
+        roc.push({ sociedad, operacion: str(v[2]), almacen: str(v[3]), item, fecha, importe: num(v[6]), cantidad: num(v[7]) });
+      }
     }
-    console.log(`\n  ✓ ${imported.toLocaleString()} transacciones ROC importadas.\n`);
-  } else {
-    console.log(`  ⚠ Hoja ROC vacía — se conservan ${rocExistente} registros existentes.\n`);
   }
-
-  await mongoose.disconnect();
-  console.log('✅ Importación completada.\n');
+  return { items, pareto, roc };
 }
 
-main().catch(err => {
-  console.error('\n❌ Error:', err.message);
-  process.exit(1);
-});
+async function reemplazar(Modelo, nombre, docs, existente) {
+  if (!docs.length) { console.log(`  ⚠ ${nombre}: el Excel no trae filas — se conservan ${existente} registros existentes.`); return; }
+  await Modelo.deleteMany({});
+  for (let i = 0; i < docs.length; i += BATCH) {
+    await Modelo.insertMany(docs.slice(i, i + BATCH), { ordered: false });
+    process.stdout.write(`\r  ${nombre}: ${Math.min(i + BATCH, docs.length).toLocaleString()} / ${docs.length.toLocaleString()}`);
+  }
+  console.log(`\n  ✓ ${nombre}: ${docs.length.toLocaleString()} registros.`);
+}
+
+(async () => {
+  console.log('Leyendo', FILE_PATH);
+  let { items, pareto, roc } = await leerHojas();
+  // Duplicados por llave única
+  items  = [...new Map(items.map(i => [i.item, i])).values()];
+  pareto = [...new Map(pareto.map(p => [p.operacion + '|' + p.item, p])).values()];
+  console.log(`ITEMS: ${items.length} · BASE_PARETO: ${pareto.length} · ROC: ${roc.length}`);
+  if (roc.length) {
+    let mn = Infinity, mx = -Infinity;
+    for (const r of roc) { const t = +r.fecha; if (t < mn) mn = t; if (t > mx) mx = t; }
+    console.log(`ROC fechas: ${new Date(mn).toISOString().slice(0, 10)} → ${new Date(mx).toISOString().slice(0, 10)} · importe ${Math.round(roc.reduce((s, r) => s + r.importe, 0)).toLocaleString()}`);
+  }
+  if (DRY) { console.log('DRY RUN: no se escribe en MongoDB.'); return; }
+  await mongoose.connect(process.env.MONGODB_URI);
+  await reemplazar(CompraItem,   'Items',  items,  await CompraItem.countDocuments());
+  await reemplazar(CompraPareto, 'Pareto', pareto, await CompraPareto.countDocuments());
+  await reemplazar(CompraRoc,    'ROC',    roc,    await CompraRoc.countDocuments());
+  await mongoose.disconnect();
+  console.log('✅ Importación completada.');
+})().catch(e => { console.error('❌ Error:', e.message); process.exit(1); });

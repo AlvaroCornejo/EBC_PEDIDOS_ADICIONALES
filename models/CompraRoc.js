@@ -4,7 +4,7 @@ const schema = new mongoose.Schema({
   sociedad:  { type: String, required: true },
   operacion: { type: String },
   almacen:   { type: String },
-  item:      { type: Number, required: true },
+  item:      { type: String, required: true },
   fecha:     { type: Date,   required: true },
   importe:   { type: Number, default: 0 },
   cantidad:  { type: Number, default: 0 },

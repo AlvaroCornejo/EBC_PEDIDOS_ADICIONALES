@@ -9,7 +9,7 @@
 ::    2.  OC Ingresos Actualizacion
 ::    3.  Comparativo OC             -> MongoDB
 ::    4.  Bajas                      -> MongoDB
-::    5.  (retirado) Compras Hist. - ya no se importa; coleccion comprarocs eliminada
+::    5.  Compras (EBC COMPRAS SPRING ODOO.xlsx, reemplaza todo) -> MongoDB
 ::    6.  Items                      -> MongoDB
 ::    7.  Recetas Planta             -> MongoDB
 ::    8.  EBC EERR (Estado de Resultados) -> MongoDB
@@ -73,7 +73,11 @@ echo [4/25] Bajas
 call "%APP%\sync-bajas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-bajas & set ERRORES=1) else echo  OK
 
-:: -- 5. (retirado) Compras Historicas: ya no se importa a MongoDB --
+:: -- 5. Compras (Spring + Odoo) -> MongoDB --
+echo.
+echo [5/25] Compras (Spring + Odoo)
+call "%APP%\scripts\ejecutar-importacion.bat"
+if %ERRORLEVEL% NEQ 0 (echo  ERROR en ejecutar-importacion & set ERRORES=1) else echo  OK
 
 :: -- 6. Items -> MongoDB --
 echo.

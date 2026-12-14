@@ -134,7 +134,7 @@ router.get('/precios/:item', async (req, res) => {
   if (!checkAccess(req, res)) return;
   try {
     const { operacion, desde } = req.query;
-    const itemId = parseInt(req.params.item);
+    const itemId = String(req.params.item).trim();
     const query = { item: itemId };
     if (operacion) query.operacion = operacion;
     if (desde) {
@@ -158,7 +158,7 @@ router.get('/precios/:item', async (req, res) => {
 router.get('/total/:item', async (req, res) => {
   if (!checkAccess(req, res)) return;
   try {
-    const itemId = parseInt(req.params.item);
+    const itemId = String(req.params.item).trim();
     const { operacion } = req.query;
     const match = { item: itemId };
     if (operacion) match.operacion = operacion;

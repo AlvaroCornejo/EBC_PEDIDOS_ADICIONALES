@@ -1,12 +1,12 @@
 @echo off
 :: ============================================================
-::  Importación semanal de Compras Históricas a MongoDB
+::  Importación de Compras (Spring + Odoo) a MongoDB
 ::  Se ejecuta automáticamente cada lunes a las 6:00 AM
 :: ============================================================
 
 set APP_DIR=C:\pedidos-app
 set LOG_FILE=%APP_DIR%\scripts\importacion.log
-set EXCEL_FILE=C:\Users\CORP.PROCESOS\Box\EBC\EBC AI\EBC AI BASES\EBC COMPRAS\EBC COMPRAS HISTORICAS.xlsx
+set EXCEL_FILE=C:\Users\CORP.PROCESOS\Box\EBC\EBC AI\EBC AI BASES\EBC COMPRAS\EBC COMPRAS SPRING ODOO.xlsx
 
 echo. >> "%LOG_FILE%"
 echo ============================================================ >> "%LOG_FILE%"

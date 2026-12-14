@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const schema = new mongoose.Schema({
-  item:        { type: Number, required: true, unique: true },
+  item:        { type: String, required: true, unique: true },   // texto: Odoo trae códigos compuestos ("100, 8114") o alfanuméricos
   nombre:      { type: String },
   grupoCompra: { type: String },
   grupo:       { type: String },

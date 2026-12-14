@@ -16596,7 +16596,7 @@ async function viewPrecios(container) {
         <td id="pr-total-${it.item}" style="text-align:right;font-size:12px;color:#d1d5db">·</td>
         <td id="pr-prom-${it.item}" style="text-align:right;font-size:12px;color:#d1d5db">·</td>
         <td style="text-align:center">
-          <button onclick="verComprasItem(${it.item},'${esc(it.nombre||'')}','${encodeURIComponent(operacion)}')"
+          <button onclick="verComprasItem(decodeURIComponent('${encodeURIComponent(it.item).replace(/'/g, '%27')}'),'${esc(it.nombre||'')}','${encodeURIComponent(operacion)}')"
             style="font-size:11px;padding:2px 7px;border:1px solid var(--primary);border-radius:4px;background:#fff;color:var(--primary);cursor:pointer">
             📋 Ver
           </button>
@@ -16661,8 +16661,8 @@ async function viewPrecios(container) {
       try {
         const operParam = encodeURIComponent(operacion);
         const [compras, totData] = await Promise.all([
-          GET(`/compras/precios/${it.item}?operacion=${operParam}&desde=${encodeURIComponent(desdeISO)}`),
-          GET(`/compras/total/${it.item}?operacion=${operParam}`),
+          GET(`/compras/precios/${encodeURIComponent(it.item)}?operacion=${operParam}&desde=${encodeURIComponent(desdeISO)}`),
+          GET(`/compras/total/${encodeURIComponent(it.item)}?operacion=${operParam}`),
         ]);
 
         // Columnas de precio
@@ -16745,7 +16745,7 @@ async function viewPrecios(container) {
     overlay.onclick = e => { if (e.target === overlay) overlay.remove(); };
 
     try {
-      const compras = await GET(`/compras/precios/${itemId}?operacion=${encodeURIComponent(operacion)}&desde=${encodeURIComponent(desdeModal)}`);
+      const compras = await GET(`/compras/precios/${encodeURIComponent(itemId)}?operacion=${encodeURIComponent(operacion)}&desde=${encodeURIComponent(desdeModal)}`);
       const body = overlay.querySelector('#pr-modal-body');
       const fmtP2 = v => v == null ? '—' : Number(v).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       if (!compras.length) { body.innerHTML = '<p style="color:var(--text-muted)">Sin compras en las últimas ' + nSemanas + ' semanas</p>'; return; }

@@ -96,10 +96,10 @@ router.get('/por-item', async (req, res) => {
       }},
       // Join con maestro de ítems
       { $lookup: {
-          from:         'compraitems',
-          localField:   '_id',
-          foreignField: 'item',
-          as:           'maestro'
+          from:     'compraitems',
+          let:      { it: { $toString: '$_id' } },   // CompraItem.item es texto, KardexBajaVenta.item numérico
+          pipeline: [{ $match: { $expr: { $eq: ['$item', '$$it'] } } }],
+          as:       'maestro'
       }},
       { $addFields: {
           nombre:      { $ifNull: [{ $arrayElemAt: ['$maestro.nombre',      0] }, ''] },
