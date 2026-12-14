@@ -1,16 +1,17 @@
 /**
  * Cliente XML-RPC mínimo para Odoo (solo servidor — nunca se usa desde el navegador).
  *
- * Credenciales desde variables de entorno (.env del servidor, nunca en git ni en el frontend):
- *   ODOO_URL      p.ej. https://ebc.com.pe
- *   ODOO_DB       p.ej. ebc_restaurante
- *   ODOO_USER     usuario (login) de la API
- *   ODOO_API_KEY  clave API del usuario
+ * Configuración en variables de entorno (.env del servidor): ODOO_URL, ODOO_DB, ODOO_USER (login).
+ * La clave API NO va en .env: se lee del Administrador de credenciales de Windows de la cuenta que
+ * ejecuta el proceso (utils/credencialWindows.js), la misma credencial que usan los scripts de
+ * odoo-integration (Python keyring, servicio "odoo-ebc"; otro servicio con ODOO_CREDENCIAL).
  *
  * Uso:
  *   const odoo = await OdooClient.conectar();
  *   const filas = await odoo.searchRead('stock.warehouse', [], ['code', 'name']);
  */
+
+const { obtenerClave } = require('./credencialWindows');
 
 // ─── Serialización XML-RPC ────────────────────────────────────────
 
@@ -160,13 +161,19 @@ class OdooClient {
   }
 
   static async conectar() {
-    const { ODOO_URL, ODOO_DB, ODOO_USER, ODOO_API_KEY } = process.env;
-    if (!ODOO_URL || !ODOO_DB || !ODOO_USER || !ODOO_API_KEY) {
-      throw new Error('Faltan variables de entorno ODOO_URL / ODOO_DB / ODOO_USER / ODOO_API_KEY');
+    const { ODOO_URL, ODOO_DB, ODOO_USER } = process.env;
+    const servicio = process.env.ODOO_CREDENCIAL || 'odoo-ebc';
+    if (!ODOO_URL || !ODOO_DB || !ODOO_USER) {
+      throw new Error('Faltan variables de entorno ODOO_URL / ODOO_DB / ODOO_USER');
     }
-    const c = new OdooClient({ url: ODOO_URL, db: ODOO_DB, user: ODOO_USER, apiKey: ODOO_API_KEY });
+    const apiKey = obtenerClave(servicio, ODOO_USER);
+    if (!apiKey) {
+      throw new Error(`No hay clave de Odoo en el Administrador de credenciales de esta cuenta de Windows ` +
+        `(servicio "${servicio}", usuario ${ODOO_USER}). Guardarla con: cmdkey /generic:${servicio} /user:${ODOO_USER} /pass`);
+    }
+    const c = new OdooClient({ url: ODOO_URL, db: ODOO_DB, user: ODOO_USER, apiKey });
     c.uid = await llamar(`${c.url}/xmlrpc/2/common`, 'authenticate', [c.db, c.user, c.apiKey, {}]);
-    if (!c.uid) throw new Error('Odoo: autenticación fallida (revisar ODOO_USER / ODOO_API_KEY)');
+    if (!c.uid) throw new Error(`Odoo: autenticación fallida (revisar ODOO_USER y la clave guardada en "${servicio}")`);
     // Todas las empresas del usuario, para leer los movimientos de los 4 grupos
     const [u] = await c.execute('res.users', 'read', [[c.uid]], { fields: ['company_id', 'company_ids'] });
     c.contexto = { allowed_company_ids: [u.company_id[0], ...u.company_ids.filter(x => x !== u.company_id[0])], active_test: false };

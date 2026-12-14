@@ -34,7 +34,8 @@
  *   node scripts/syncKardexOdoo.js --simular --item 1160 --op CDL28
  *                                                        + detalle semanal del item y cuadre con stock.quant
  *
- * Variables de entorno: MONGODB_URI, ODOO_URL, ODOO_DB, ODOO_USER, ODOO_API_KEY (ver utils/odooClient.js).
+ * Variables de entorno: MONGODB_URI, ODOO_URL, ODOO_DB, ODOO_USER. La clave API de Odoo se lee del
+ * Administrador de credenciales de Windows (servicio "odoo-ebc"), no del .env (ver utils/odooClient.js).
  */
 require('dotenv').config({ quiet: true });
 const dns = require('dns');
