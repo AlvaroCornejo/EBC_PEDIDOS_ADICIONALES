@@ -17,6 +17,13 @@
  *   Scrap ("Merma …" → MERMA) ................................................. BAJA / MERMA
  *   Otros ajustes de inventario (conteos, regularizaciones) ................... SOBRANTE / FALTANTE
  *
+ * Conteo semanal: los SOBRANTE / FALTANTE registrados de lunes a viernes (hora de Lima) son el ajuste
+ * del conteo de la semana que acaba de terminar, así que cuentan en la semana ANTERIOR; los de
+ * sábado y domingo se quedan en su propia semana.
+ *
+ * Historia: solo se guardan las últimas SEMANAS_KARDEX (12) semanas. Lo anterior se pliega en una
+ * fila INICIAL por operación × ítem en la primera semana guardada (el saldo corrido no cambia).
+ *
  * Fechas (hora de Lima), igual que los reportes de saldos de odoo-integration: la carga inicial
  * (INICIAL y CORRECCION CANTIDADES) cuenta al 31/10; una transferencia cuenta en su fecha programada
  * si es anterior a la validación (salvo recepciones programadas antes del 01/11).
@@ -54,6 +61,7 @@ const PLANTAS = new Set(['PTAFK', 'GBPTA']);
 // Consumo real para Adicionales (consumo real de la semana y promedio diario)
 const TRX_CONSUMO = new Set(['VENTA', 'CONSUMO TRANSFORMACION', 'CONSUMO PRODUCCION']);
 const DIAS_PROMEDIO = 14;          // ventana del consumo diario (antes hoja DosSemanas)
+const SEMANAS_KARDEX = 12;         // semanas de Kardex que se guardan en MongoDB (la anterior se pliega en INICIAL)
 const SEMANAS_ITEMS_RQ = 8;        // RQ Programados recientes que definen los ítems de cada operación
 
 const LIMA_MS = 5 * 3600 * 1000;
@@ -76,6 +84,13 @@ function esApertura(ref) {
 }
 
 const fechaLima = fechaUtc => new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - LIMA_MS).toISOString().slice(0, 10);
+
+/** Lunes a viernes (hora de Lima) de una fecha UTC 'YYYY-MM-DD HH:MM:SS'. */
+function esLunesAViernesLima(fechaUtc) {
+  const dow = new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - LIMA_MS).getUTCDay();
+  return dow >= 1 && dow <= 5;
+}
+const restar7Dias = fechaUtc => new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - 7 * 86400000).toISOString().slice(0, 19).replace('T', ' ');
 
 function añoSemLima(fechaUtc) {
   const d = new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - LIMA_MS);
@@ -188,7 +203,7 @@ async function leerOdoo(odoo) {
     let fecha = l.date;
     if (esApertura(l.reference)) fecha = INICIO_31_10_UTC;
     else if (l.picking_id && programada[l.picking_id[0]] && programada[l.picking_id[0]] < fecha) fecha = programada[l.picking_id[0]];
-    const añosem = añoSemLima(fecha);
+    const añosemMov = añoSemLima(fecha);
 
     const mid = l.move_id && l.move_id[0];
     const valor = mid && cantMov[mid] ? Math.abs(valorMov[mid] || 0) * qty / cantMov[mid] : 0;
@@ -198,6 +213,8 @@ async function leerOdoo(odoo) {
     for (const [wh, entra, otra] of [[whSrc, false, dst], [whDst, true, src]]) {
       if (!wh) continue;
       const trx = clasificar({ otra, entra, wh, ref: l.reference, tipoOp, socioGrupo: socio });
+      // Ajuste del conteo semanal registrado de lunes a viernes → semana anterior
+      const añosem = (trx === 'SOBRANTE' || trx === 'FALTANTE') && esLunesAViernesLima(fecha) ? añoSemLima(restar7Dias(fecha)) : añosemMov;
       const operacion = OPERACION_DE_ALMACEN[wh] || wh;
       const signo = entra ? 1 : -1;
       const k = `${operacion}|${item}|${añosem}|${trx}`;
@@ -296,6 +313,35 @@ async function leerAdicionales(odoo, almacenes, filasKardex, legacy) {
            opsSinRq: [...new Set([...respaldo.values()].map(r => r.operacion))].sort() };
 }
 
+/** Primera semana de las últimas `n` (la actual incluida), hora de Lima. */
+function semanaCorte(n) {
+  const hoy = new Date(new Date(Date.now() - LIMA_MS).toISOString().slice(0, 10) + 'T12:00:00Z');
+  hoy.setUTCDate(hoy.getUTCDate() - ((hoy.getUTCDay() || 7) - 1) - (n - 1) * 7);   // lunes de hace n-1 semanas
+  return añoSemLima(hoy.toISOString().slice(0, 10) + ' 12:00:00');
+}
+
+/** Pliega lo anterior a `corte` en una fila INICIAL (saldo neto) de la semana `corte`, por operación × ítem. */
+function plegarHistoria(filas, corte) {
+  const dentro = [], plegado = new Map();
+  for (const f of filas) {
+    if (f.añosem >= corte) { dentro.push(f); continue; }
+    const k = `${f.operacion}|${f.item}`;
+    const a = plegado.get(k) || { operacion: f.operacion, almacen: f.almacen, item: f.item, añosem: corte, trx: 'INICIAL', cantidad: 0, importe: 0 };
+    a.cantidad += f.cantidad; a.importe += f.importe;
+    plegado.set(k, a);
+  }
+  const porClave = new Map(dentro.map(f => [`${f.operacion}|${f.item}|${f.trx}|${f.añosem}`, f]));
+  let nPleg = 0;
+  for (const a of plegado.values()) {
+    a.cantidad = Math.round(a.cantidad * 1e6) / 1e6; a.importe = Math.round(a.importe * 100) / 100;
+    if (Math.abs(a.cantidad) < 1e-9 && Math.abs(a.importe) < 0.005) continue;   // saldo 0: no hace falta fila
+    const ex = porClave.get(`${a.operacion}|${a.item}|INICIAL|${corte}`);
+    if (ex) { ex.cantidad += a.cantidad; ex.importe += a.importe; } else { dentro.push(a); }
+    nPleg++;
+  }
+  return { filas: dentro, nPleg };
+}
+
 async function reemplazar(Model, filas, ahora) {
   await Model.deleteMany({});
   for (let i = 0; i < filas.length; i += 5000) {
@@ -384,12 +430,18 @@ async function main() {
     console.error(`AVISO: no se pudieron leer los RQ Programados de Odoo; se mantienen los ítems y el consumo estimado anteriores. ${err.message.slice(0, 300)}`);
   }
 
+  // Solo las últimas SEMANAS_KARDEX semanas; lo anterior se pliega en INICIAL (después de los cuadres de arriba)
+  const corte = semanaCorte(SEMANAS_KARDEX);
+  const { filas: filasGuardar, nPleg } = plegarHistoria(filas, corte);
+  console.log(`\nKardex a guardar: últimas ${SEMANAS_KARDEX} semanas (desde ${corte}): ${filasGuardar.length} filas ` +
+    `(de ${filas.length}; ${nPleg} operación×ítem con saldo anterior plegado en INICIAL)`);
+
   if (SIMULAR) { console.log('\nSimulación: no se escribió en MongoDB.'); return; }
 
   await mongoose.connect(process.env.MONGODB_URI);
   const ahora = new Date();
   console.log('');
-  await reemplazar(KardexOdoo, filas, ahora);
+  await reemplazar(KardexOdoo, filasGuardar, ahora);
   await reemplazar(ConsumoDiarioOdoo, diario, ahora);
   if (adic && adic.items.length) {
     await reemplazar(ItemOdoo, adic.items, ahora);
