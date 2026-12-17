@@ -9,11 +9,11 @@
 ::    2.  OC Ingresos Actualizacion
 ::    3.  Comparativo OC             -> MongoDB
 ::    4.  Bajas                      -> MongoDB
-::    5.  Compras (EBC COMPRAS SPRING ODOO.xlsx, reemplaza todo) -> MongoDB
+::    5.  (retirado) Compras - ya no se importa; coleccion comprarocs eliminada
 ::    6.  Items                      -> MongoDB
 ::    7.  Recetas Planta             -> MongoDB
 ::    8.  EBC EERR (Estado de Resultados) -> MongoDB
-::    9.  EBC EERR Costo de Venta (Detalle) -> MongoDB
+::    9.  (retirado) EBC EERR Costo de Venta - ya no se importa; coleccion costoventas eliminada
 ::    10. Conciliacion de Cobranzas (EECC + Cobranza + TC) -> MongoDB
 ::    11. Costeo de Recetas                 -> MongoDB
 ::    12. Flujo de Caja                     -> MongoDB
@@ -73,11 +73,7 @@ echo [4/25] Bajas
 call "%APP%\sync-bajas.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-bajas & set ERRORES=1) else echo  OK
 
-:: -- 5. Compras (Spring + Odoo) -> MongoDB --
-echo.
-echo [5/25] Compras (Spring + Odoo)
-call "%APP%\scripts\ejecutar-importacion.bat"
-if %ERRORLEVEL% NEQ 0 (echo  ERROR en ejecutar-importacion & set ERRORES=1) else echo  OK
+:: -- 5. (retirado) Compras: ya no se importa a MongoDB --
 
 :: -- 6. Items -> MongoDB --
 echo.
@@ -97,11 +93,7 @@ echo [8/25] EBC EERR - Estado de Resultados
 call "%APP%\sync-eerr.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-eerr ^& set ERRORES=1) else echo  OK
 
-:: -- 9. EBC EERR Costo de Venta (Detalle) -> MongoDB --
-echo.
-echo [9/25] EBC EERR Costo de Venta - Detalle
-call "%APP%\sync-costoventa.bat"
-if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-costoventa & set ERRORES=1) else echo  OK
+:: -- 9. (retirado) EBC EERR Costo de Venta (Detalle): ya no se importa a MongoDB --
 
 :: -- 10. Conciliacion de Cobranzas (EECC + Cobranza + TC) -> MongoDB --
 echo.
