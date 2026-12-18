@@ -9,6 +9,8 @@
  * El ITEM se guarda como TEXTO: Odoo trae productos con varios códigos ("100, 8114") o con código
  * alfanumérico ("01-002", "ODOO-123"). Las hojas se identifican por su cabecera (no por nombre) y se leen
  * en streaming (exceljs no puede abrir este libro de forma normal por sus tablas).
+ * ROC (compras): solo se cargan las últimas SEMANAS_ROC (6) semanas, la actual incluida (de lunes);
+ * no se guarda más historia en MongoDB. ITEMS y BASE_PARETO se cargan completos.
  * Solo reemplaza cada colección si el Excel trae filas válidas.
  */
 require('dotenv').config();
@@ -25,6 +27,14 @@ const DRY = process.argv.includes('--dry');
 const FILE_PATH = process.argv.slice(2).find(a => !a.startsWith('--'))
   || 'C:/Users/CORP.PROCESOS/Box/EBC/EBC AI/EBC AI BASES/EBC COMPRAS/EBC COMPRAS SPRING ODOO.xlsx';
 const BATCH = 5000;
+const SEMANAS_ROC = 6;   // semanas de compras (ROC) que se guardan en MongoDB
+
+/** Lunes de hace (n-1) semanas, a medianoche UTC (las fechas del Excel son el día calendario de Lima). */
+function desdeSemanas(n) {
+  const hoy = new Date(new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10) + 'T00:00:00Z');   // hoy en Lima
+  hoy.setUTCDate(hoy.getUTCDate() - ((hoy.getUTCDay() || 7) - 1) - (n - 1) * 7);
+  return hoy;
+}
 
 const cv  = v => (v && typeof v === 'object' && !(v instanceof Date) ? (v.result ?? v.text ?? (v.richText ? v.richText.map(t => t.text).join('') : '')) : v);
 const str = v => { const x = cv(v); return x == null ? '' : String(x).trim(); };
@@ -39,6 +49,7 @@ const fechaDe = v => {
 
 async function leerHojas() {
   const items = [], pareto = [], roc = [];
+  const desde = desdeSemanas(SEMANAS_ROC);
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(FILE_PATH, { sharedStrings: 'cache', hyperlinks: 'ignore', worksheets: 'emit', styles: 'ignore' });
   for await (const ws of reader) {
     let tipo = null;
@@ -60,7 +71,7 @@ async function leerHojas() {
         pareto.push({ operacion, item, basePareto: num(v[3]) });
       } else if (tipo === 'roc') {
         const sociedad = str(v[1]), item = str(v[4]), fecha = fechaDe(v[5]);
-        if (!sociedad || !item || !fecha) continue;
+        if (!sociedad || !item || !fecha || fecha < desde) continue;   // solo las últimas SEMANAS_ROC semanas
         roc.push({ sociedad, operacion: str(v[2]), almacen: str(v[3]), item, fecha, importe: num(v[6]), cantidad: num(v[7]) });
       }
     }
@@ -84,7 +95,7 @@ async function reemplazar(Modelo, nombre, docs, existente) {
   // Duplicados por llave única
   items  = [...new Map(items.map(i => [i.item, i])).values()];
   pareto = [...new Map(pareto.map(p => [p.operacion + '|' + p.item, p])).values()];
-  console.log(`ITEMS: ${items.length} · BASE_PARETO: ${pareto.length} · ROC: ${roc.length}`);
+  console.log(`ITEMS: ${items.length} · BASE_PARETO: ${pareto.length} · ROC (desde ${desdeSemanas(SEMANAS_ROC).toISOString().slice(0, 10)}, ${SEMANAS_ROC} semanas): ${roc.length}`);
   if (roc.length) {
     let mn = Infinity, mx = -Infinity;
     for (const r of roc) { const t = +r.fecha; if (t < mn) mn = t; if (t > mx) mx = t; }
