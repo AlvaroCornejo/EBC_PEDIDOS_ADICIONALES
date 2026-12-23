@@ -3755,7 +3755,6 @@ async function viewCostoRecetas(container) {
                 <div>Batch: <strong>${d.batch}</strong></div>
               </div>
             </div>
-            ${puedeSolicitarCambio ? `<button class="btn btn-outline btn-sm" id="cr-btn-solicitar" style="white-space:nowrap">✏️ Solicitar cambio</button>` : ''}
           </div>
           <div style="display:flex;gap:10px;margin-bottom:16px">
             <div class="card" style="flex:1;padding:10px;text-align:center">
@@ -3791,7 +3790,6 @@ async function viewCostoRecetas(container) {
           mostrarNivel(parseInt(tr.dataset.insumo), document.getElementById('cr-subreceta'), 1);
         });
       });
-      if (puedeSolicitarCambio) document.getElementById('cr-btn-solicitar').addEventListener('click', () => abrirFormSolicitud(d));
     } catch (e) { detalleRoot.innerHTML = `<div class="card"><p style="color:red;padding:14px">${esc2(e.message)}</p></div>`; }
   }
 
