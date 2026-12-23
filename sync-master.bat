@@ -15,7 +15,7 @@
 ::    8.  EBC EERR (Estado de Resultados) -> MongoDB
 ::    9.  (retirado) EBC EERR Costo de Venta - ya no se importa; coleccion costoventas eliminada
 ::    10. Conciliacion de Cobranzas (EECC + Cobranza + TC) -> MongoDB
-::    11. Costeo de Recetas                 -> MongoDB
+::    11. Costeo de Recetas (desde Odoo)    -> MongoDB
 ::    12. Flujo de Caja                     -> MongoDB
 ::    13. Tipo de Cambio (SUNAT)            -> MongoDB
 ::    14. EBC Pagos (promedios)             -> MongoDB
@@ -105,7 +105,7 @@ echo [10/25] Conciliacion de Cobranzas
 call "%APP%\sync-conciliacion.bat"
 if %ERRORLEVEL% NEQ 0 (echo  ERROR en sync-conciliacion ^& set ERRORES=1) else echo  OK
 
-:: -- 11. Costeo de Recetas -> MongoDB --
+:: -- 11. Costeo de Recetas (Odoo, solo lectura) -> MongoDB --
 echo.
 echo [11/25] Costeo de Recetas
 call "%APP%\sync-recetas-costeo.bat"

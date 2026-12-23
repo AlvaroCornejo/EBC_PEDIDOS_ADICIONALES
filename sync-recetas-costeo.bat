@@ -1,19 +1,19 @@
 @echo off
 echo ============================================================
-echo   Importacion Costeo de Recetas - %date% %time%
+echo   Costeo de Recetas desde Odoo - %date% %time%
 echo ============================================================
+:: Lee las recetas de Odoo (solo lectura) y reemplaza RecetaCosteo / RecetaCosteoDetalle en MongoDB.
+:: Antes se cargaba de EBC RECETAS.xlsx (Spring); esa carga sigue disponible a mano con:
+::   node scripts\importRecetasCosteo.js "<ruta>\EBC RECETAS.xlsx"
 
-set EXCEL=C:\Users\CORP.PROCESOS\Box\EBC\EBC AI\EBC AI BASES\EBC RECETAS\EBC RECETAS.xlsx
 set APP=C:\pedidos-app
-
 cd /d "%APP%"
 
-echo Importando a MongoDB...
-node scripts\importRecetasCosteo.js "%EXCEL%"
+node scripts\syncRecetasCosteoOdoo.js
 if %errorlevel%==0 (
-  echo OK: Importacion completada
+  echo OK: Recetas de Odoo cargadas
 ) else (
-  echo ERROR: Fallo la importacion
+  echo ERROR: Fallo syncRecetasCosteoOdoo.js
   exit /b 1
 )
 
