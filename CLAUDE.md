@@ -2037,7 +2037,7 @@ nombre, no posición): `OPERACION, CANAL, FECHA, TURNO, TOTAL NETA, INCLUIR, GRU
 
 Pronóstico de venta de la semana que viene (pedidos). `public/fci.js` (prefijo `fci*`), `routes/fci.js` (`/api/fci`),
 `models/FciIngreso.js`. Fuente: `VentaDiaria` (`tipoDocumento: VENTA`, sin `OTROS`); `venta` es bruta + redención
-(no se calculan netos). Pax en EN EL LOCAL y HABERES, transacciones (`tickets`) en los demás. Base: siempre las 4
+(no se calculan netos). Pax en EN EL LOCAL y HABERES, transacciones (`tickets`) en los demás. Muestra las 8 semanas completas previas y el año anterior. Base: siempre las 4
 semanas completas previas (la semana en curso no entra); cantidad por día = promedio de las 4; ticket = venta/cantidad
 de las 4. COMERCIAL es un importe total ingresado a mano. Solo se guardan los cambios del usuario (por operación y
 semana ISO); la propuesta se recalcula.

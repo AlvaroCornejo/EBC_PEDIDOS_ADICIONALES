@@ -9,7 +9,8 @@ router.use(auth);
 router.use((req, res, next) => req.user.role === 'ADMIN' ? next() : res.status(403).json({ error: 'Solo administradores' }));
 
 const DIA = 86400000;
-const SEMANAS_BASE = 4;
+const SEMANAS_BASE = 4;   // promedio para la propuesta
+const SEMANAS_VISTA = 8;  // historia que se muestra
 const ORDEN = ['EN EL LOCAL', 'HABERES', 'DELIVERY', 'PARA LLEVAR'];
 const CANALES_PAX = new Set(['EN EL LOCAL', 'HABERES']); // los demás usan transacciones (tickets)
 
@@ -41,12 +42,12 @@ router.get('/ingresos', async (req, res) => {
     const lunes = lunesObjetivo(req.query.semana);
     if (!operacion || !lunes) return res.status(400).json({ error: 'Falta operación o semana' });
 
-    // Base: las 4 últimas semanas COMPLETAS antes de la pronosticada (la semana en curso no entra).
+    // Las 8 últimas semanas COMPLETAS antes de la pronosticada (la semana en curso no entra);
+    // las 4 más recientes son la base de la propuesta.
     const lunesActual = lunesDe(hoyLima());
     const corte = lunes < lunesActual ? lunes : lunesActual;
     const semanas = [];
-    for (let i = SEMANAS_BASE; i >= 1; i--) semanas.push({ tipo: 'base', lunes: sumar(corte, -7 * i) });
-    if (corte < lunes) semanas.push({ tipo: 'curso', lunes: corte });
+    for (let i = SEMANAS_VISTA; i >= 1; i--) semanas.push({ tipo: i <= SEMANAS_BASE ? 'base' : 'hist', lunes: sumar(corte, -7 * i) });
     semanas.push({ tipo: 'anioAnt', lunes: sumar(lunes, -364) });
 
     const docs = await VentaDiaria.find({

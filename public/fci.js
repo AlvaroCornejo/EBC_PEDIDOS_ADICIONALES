@@ -56,7 +56,7 @@ async function viewFci(container) {
   const unidad = c => data.canalesPax.includes(c) ? 'Pax' : 'Transacciones';
   const fecha = s => s.split('-').reverse().slice(0, 2).join('/');
   const tituloSem = s => s.tipo === 'anioAnt' ? `AÑO ANT<br><small>SEM ${s.periodo}</small>`
-    : `SEM ${s.periodo % 100}<br><small>${s.tipo === 'curso' ? 'en curso' : fecha(s.lunes)}</small>`;
+    : `SEM ${s.periodo % 100}<br><small>${fecha(s.lunes)}</small>`;
   const inp = (attrs, val, editado, paso = 1) =>
     `<input type="number" min="0" step="${paso}" class="form-control ${editado ? 'fci-edit' : ''}" value="${val}" ${attrs}>`;
   const tabla = (titulo, cab, filas) => `<div class="card mb-16" style="padding:14px">
