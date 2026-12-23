@@ -2032,3 +2032,12 @@ nombre, no posición): `OPERACION, CANAL, FECHA, TURNO, TOTAL NETA, INCLUIR, GRU
   datos** (265 vs 110 MB). Mayores: `comprarocs` 64 MB (ya dropeada), `ventadiarias` 48 MB (120 mil docs, 34 MB de
   índices), **`costoventas` 38 MB con 0 documentos** (alimenta el detalle por operación/ítem del PL — revisar
   `sync-costoventa.bat`), `eerrs` 34 MB. `itemsmaestros` (20 MB, 10,131 docs) sigue sin modelo en este repo.
+
+## FCI — Paso 1: Ingresos (solo ADMIN)
+
+Pronóstico de venta de la semana que viene (pedidos). `public/fci.js` (prefijo `fci*`), `routes/fci.js` (`/api/fci`),
+`models/FciIngreso.js`. Fuente: `VentaDiaria` (`tipoDocumento: VENTA`, sin `OTROS`); `venta` es bruta + redención
+(no se calculan netos). Pax en EN EL LOCAL y HABERES, transacciones (`tickets`) en los demás. Base: siempre las 4
+semanas completas previas (la semana en curso no entra); cantidad por día = promedio de las 4; ticket = venta/cantidad
+de las 4. COMERCIAL es un importe total ingresado a mano. Solo se guardan los cambios del usuario (por operación y
+semana ISO); la propuesta se recalcula.

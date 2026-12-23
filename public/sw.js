@@ -1,5 +1,5 @@
-const CACHE = 'pedidos-v7';
-const STATIC = ['/', '/app.js', '/costoProduccion.js', '/styles.css', '/manifest.json', '/icon.svg'];
+const CACHE = 'pedidos-v8';
+const STATIC = ['/', '/app.js', '/costoProduccion.js', '/fci.js', '/styles.css', '/manifest.json', '/icon.svg'];
 
 // Instalar: cachear recursos estáticos
 self.addEventListener('install', e => {

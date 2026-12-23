@@ -49,6 +49,7 @@ app.use('/api/admin',       require('./routes/admin'));
 app.use('/api/config',      require('./routes/config').router);
 app.use('/api/items',       require('./routes/items'));
 app.use('/api/comentarios', require('./routes/comentarios'));
+app.use('/api/fci',         require('./routes/fci'));
 app.use('/api/push',        require('./routes/push'));
 app.use('/api/compras',     require('./routes/compras'));
 app.use('/api/comparativo', require('./routes/comparativo'));
