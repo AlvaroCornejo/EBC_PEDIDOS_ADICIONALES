@@ -2041,3 +2041,9 @@ Pronóstico de venta de la semana que viene (pedidos). `public/fci.js` (prefijo 
 semanas completas previas (la semana en curso no entra); cantidad por día = promedio de las 4; ticket = venta/cantidad
 de las 4. COMERCIAL es un importe total ingresado a mano. Solo se guardan los cambios del usuario (por operación y
 semana ISO); la propuesta se recalcula.
+
+**Paso 2 (Platos)**: `scripts/importFciDetalle.js` (`sync-fci-detalle.bat`, paso 26 de sync-master) carga
+`EBC VENTAS DETALLE FCI.xlsx` en `FciPlatoVenta` (hoja DETALLE_FCI) y `FciPlato` (hoja HOMOLOGACIONES; `CDLA` = CDLAO).
+Ratio por canal = platos de las 4 semanas base / pax o transacciones × 1000; esperado = ratio × proyección del paso 1
++ ajuste evento + otros ajustes (`FciPlatoAjuste`). El detalle no trae HABERES: se suma a EN EL LOCAL.
+COMERCIAL solo admite ajustes.

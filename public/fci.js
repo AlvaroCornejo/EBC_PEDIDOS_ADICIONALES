@@ -13,7 +13,25 @@ const fciS = v => v ? 'S/ ' + Math.round(v).toLocaleString('en-US') : '-';
 const fciT = v => v ? 'S/ ' + v.toFixed(2) : '-';
 const fciSuma = a => a.reduce((s, v) => s + v, 0);
 
-async function viewFci(container) {
+// Contenedor del FCI: una pestaña por paso.
+function viewFci(container) {
+  const pasos = [['ingresos', '1. Ingresos', viewFciIngresos], ['platos', '2. Platos', viewFciPlatos]];
+  container.innerHTML = `<div style="display:flex;gap:6px;padding:8px 16px 0">${pasos.map(p => `<button class="btn btn-outline btn-sm" data-paso="${p[0]}">Paso ${p[1]}</button>`).join('')}</div><div id="fci-paso"></div>`;
+  const botones = [...container.querySelectorAll('[data-paso]')];
+  const ir = id => {
+    const actual = document.getElementById('fci-paso');
+    if (actual.dataset.sucio === '1' && !confirm('Hay cambios sin guardar. ¿Descartarlos?')) return;
+    const nuevo = document.createElement('div');   // nodo nuevo: descarta los eventos del paso anterior
+    nuevo.id = 'fci-paso';
+    actual.replaceWith(nuevo);
+    botones.forEach(b => { b.classList.toggle('btn-primary', b.dataset.paso === id); b.classList.toggle('btn-outline', b.dataset.paso !== id); });
+    pasos.find(p => p[0] === id)[2](nuevo);
+  };
+  botones.forEach(b => b.addEventListener('click', () => ir(b.dataset.paso)));
+  ir('ingresos');
+}
+
+async function viewFciIngresos(container) {
   let data = null, edit = null, sucio = false;
   container.innerHTML = `
     <style>
@@ -104,6 +122,7 @@ async function viewFci(container) {
 
   function marcarSucio(v) {
     sucio = v;
+    container.dataset.sucio = v ? '1' : '';
     $('fci-guardar').disabled = !v;
     const g = data?.guardado;
     $('fci-info').textContent = v ? 'Hay cambios sin guardar'
@@ -182,5 +201,161 @@ async function viewFci(container) {
     opAnterior = $('fci-op').value;
     await cargar();
     semAnterior = $('fci-semana').value;
+  } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
+}
+
+// ── Paso 2: platos esperados = ratio (4 semanas, por 1,000 pax/trans.) × proyección del paso 1 + ajustes ──
+async function viewFciPlatos(container) {
+  let data = null, ajustes = {}, canal = '', sucio = false;
+  container.innerHTML = `
+    <style>
+      .fci-t td,.fci-t th{text-align:right;white-space:nowrap}
+      .fci-t .fci-l{text-align:left}
+      .fci-t input{width:80px;text-align:right;padding:2px 6px;background:#e0f2fe}
+      .fci-t input.fci-edit{background:#fef08a}
+      .fci-t tfoot td{font-weight:700;border-top:2px solid var(--border)}
+      .fci-t .fci-p{background:#eef2ff;font-weight:600}
+      .fci-t thead th{position:sticky;top:0;z-index:1}
+    </style>
+    <div class="page-header"><div class="page-title">🧮 FCI — Paso 2: Platos</div></div>
+    <div class="page-body">
+      <div class="card mb-16" style="padding:14px">
+        <div class="filter-bar" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div><label class="form-label">Operación</label><select id="fcp-op" class="form-control" style="width:160px"></select></div>
+          <div><label class="form-label">Semana a pronosticar</label><input type="date" id="fcp-semana" class="form-control" style="width:170px"></div>
+          <div><label class="form-label">Buscar plato</label><input type="text" id="fcp-buscar" class="form-control" style="width:220px" placeholder="Nombre o código"></div>
+          <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="fcp-solo"> Solo con venta o ajuste</label>
+          <button class="btn btn-primary" id="fcp-guardar" disabled>💾 Guardar</button>
+          <span id="fcp-info" class="text-muted" style="font-size:12px"></span>
+        </div>
+        <div id="fcp-canales" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"></div>
+      </div>
+      <div id="fcp-res"></div>
+    </div>`;
+  const $ = id => document.getElementById(id);
+  const res = $('fcp-res');
+  const dec = v => v ? v.toLocaleString('en-US', { maximumFractionDigits: 1 }) : '-';
+
+  const info = () => data.canales.find(c => c.canal === canal);
+  const semanas = p => p.ventas[canal] || data.periodos.map(() => 0);
+  const vendido = p => fciSuma(semanas(p));
+  const ratio = p => info().historico ? vendido(p) / info().historico * 1000 : 0;
+  const proy = p => ratio(p) * info().proyectado / 1000;
+  const aj = p => ajustes[canal]?.[p.k] || {};
+  const total = p => Math.round(proy(p)) + (aj(p).e || 0) + (aj(p).o || 0);
+
+  function marcarSucio(v) {
+    sucio = v;
+    container.dataset.sucio = v ? '1' : '';
+    $('fcp-guardar').disabled = !v;
+    const g = data?.guardado;
+    $('fcp-info').textContent = v ? 'Hay cambios sin guardar'
+      : g ? `Guardado por ${g.updatedBy} el ${new Date(g.updatedAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}` : '';
+  }
+
+  function visibles() {
+    const q = $('fcp-buscar').value.trim().toLowerCase();
+    const solo = $('fcp-solo').checked;
+    return data.platos.filter(p => (!q || p.nombre.toLowerCase().includes(q) || String(p.inforest) === q)
+      && (!solo || vendido(p) || aj(p).e || aj(p).o));
+  }
+
+  function totales(lista) {
+    const s = f => fciSuma(lista.map(f));
+    const tf = res.querySelector('tfoot');
+    if (tf) tf.innerHTML = `<tr><td class="fci-l" colspan="3">TOTAL (${lista.length} platos)</td>
+      ${data.periodos.map((_, i) => `<td>${dec(s(p => semanas(p)[i]))}</td>`).join('')}
+      <td>${dec(s(vendido))}</td><td>${dec(s(ratio))}</td><td>${dec(s(p => Math.round(proy(p))))}</td>
+      <td>${dec(s(p => aj(p).e || 0))}</td><td>${dec(s(p => aj(p).o || 0))}</td><td class="fci-p">${dec(s(total))}</td></tr>`;
+  }
+
+  function pintar() {
+    $('fcp-canales').innerHTML = data.canales.map(c => `<button class="btn btn-sm ${c.canal === canal ? 'btn-primary' : 'btn-outline'}" data-c="${esc(c.canal)}">${esc(FCI_NOMBRE[c.canal] || c.canal)}</button>`).join('');
+    const c = info();
+    if (!c) { res.innerHTML = '<div class="card" style="padding:14px">No hay canales con venta para esta operación.</div>'; return; }
+    const lista = visibles().sort((a, b) => vendido(b) - vendido(a) || a.nombre.localeCompare(b.nombre));
+    const unidad = canal === 'EN EL LOCAL' ? 'Pax' : 'Transacciones';
+    const avisos = [];
+    const faltan = data.periodos.filter(p => !data.conDetalle.includes(p));
+    if (faltan.length) avisos.push(`Sin detalle de platos en la(s) semana(s) ${faltan.map(p => p % 100).join(', ')}`);
+    if (canal === 'COMERCIAL') avisos.push('Comercial no tiene pax: solo se usan los ajustes');
+    const inp = (p, campo) => `<input type="number" step="1" class="form-control ${aj(p)[campo] ? 'fci-edit' : ''}" data-k="${p.k}" data-campo="${campo}" value="${aj(p)[campo] || ''}">`;
+    res.innerHTML = `<div class="card" style="padding:14px">
+      <div style="margin-bottom:8px;font-size:13px"><b>Semana ${data.periodo % 100}</b> ·
+        ${canal === 'COMERCIAL' ? '' : `${unidad} proyectados: <b>${fciN(c.proyectado)}</b>${c.incluyeHaberes ? ' (Local + Haberes)' : ''} · base 4 semanas: <b>${fciN(c.historico)}</b>`}
+        ${avisos.map(a => `<span style="color:#b45309;font-weight:600">⚠ ${a}</span>`).join(' ')}</div>
+      <div class="table-wrap" style="max-height:65vh;overflow:auto"><table class="data-table fci-t" style="font-size:12px">
+        <thead><tr><th class="fci-l">Tipo</th><th class="fci-l">Código</th><th class="fci-l">Plato</th>
+          ${data.periodos.map(p => `<th>SEM ${p % 100}</th>`).join('')}
+          <th>Total 4 sem</th><th>Ratio x 1,000</th><th>Proyección</th><th>Ajuste evento</th><th>Otros ajustes</th><th class="fci-p">Esperado</th></tr></thead>
+        <tbody>${lista.map(p => `<tr><td class="fci-l">${esc(p.tipo)}</td><td class="fci-l">${p.inforest}</td><td class="fci-l">${esc(p.nombre)}</td>
+          ${semanas(p).map(v => `<td>${dec(v)}</td>`).join('')}
+          <td>${dec(vendido(p))}</td><td>${dec(ratio(p))}</td><td>${dec(Math.round(proy(p)))}</td>
+          <td>${inp(p, 'e')}</td><td>${inp(p, 'o')}</td><td class="fci-p" id="fcp-t-${p.k}">${dec(total(p))}</td></tr>`).join('')}</tbody>
+        <tfoot></tfoot></table></div></div>`;
+    totales(lista);
+  }
+
+  async function cargar() {
+    const op = $('fcp-op').value;
+    if (!op) return;
+    res.innerHTML = '<div class="text-muted text-center py-24">⏳ Cargando...</div>';
+    $('fcp-guardar').disabled = true;
+    try {
+      const d = await GET(`/fci/platos?operacion=${encodeURIComponent(op)}&semana=${$('fcp-semana').value}`);
+      if (op !== $('fcp-op').value) return;
+      data = d;
+      $('fcp-semana').value = d.lunes;
+      ajustes = structuredClone(d.ajustes);
+      if (!d.canales.some(c => c.canal === canal)) canal = d.canales[0]?.canal || '';
+      pintar();
+      marcarSucio(false);
+    } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
+  }
+
+  // Solo se actualiza la fila y los totales: la lista puede tener miles de platos.
+  res.addEventListener('change', e => {
+    const { k, campo } = e.target.dataset;
+    if (!k) return;
+    const porCanal = ajustes[canal] || (ajustes[canal] = {});
+    const a = porCanal[k] || (porCanal[k] = {});
+    a[campo] = Math.round(Number(e.target.value) || 0);
+    e.target.classList.toggle('fci-edit', !!a[campo]);
+    const p = data.platos.find(x => x.k === k);
+    $(`fcp-t-${k}`).textContent = dec(total(p));
+    totales(visibles());
+    marcarSucio(true);
+  });
+  $('fcp-canales').addEventListener('click', e => { const c = e.target.dataset.c; if (c) { canal = c; pintar(); } });
+  let espera;
+  $('fcp-buscar').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(() => data && pintar(), 250); });
+  $('fcp-solo').addEventListener('change', () => data && pintar());
+
+  let opAnterior = '', semAnterior = '';
+  const alCambiarFiltro = async () => {
+    if (sucio && !confirm('Hay cambios sin guardar. ¿Descartarlos?')) { $('fcp-op').value = opAnterior; $('fcp-semana').value = semAnterior; return; }
+    sucio = false;
+    opAnterior = $('fcp-op').value;
+    await cargar();
+    semAnterior = $('fcp-semana').value;
+  };
+  $('fcp-op').addEventListener('change', alCambiarFiltro);
+  $('fcp-semana').addEventListener('change', alCambiarFiltro);
+  $('fcp-guardar').addEventListener('click', async () => {
+    try {
+      await PUT('/fci/platos', { operacion: data.operacion, semana: data.lunes, ajustes });
+      data.guardado = { updatedBy: S.user.username, updatedAt: new Date().toISOString() };
+      marcarSucio(false);
+      toast('Ajustes guardados', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+  });
+
+  try {
+    const ops = await GET('/fci/operaciones');
+    $('fcp-op').innerHTML = ops.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
+    if (ops.includes('AASI')) $('fcp-op').value = 'AASI';
+    opAnterior = $('fcp-op').value;
+    await cargar();
+    semAnterior = $('fcp-semana').value;
   } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
 }

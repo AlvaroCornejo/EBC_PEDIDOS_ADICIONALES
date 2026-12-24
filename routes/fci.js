@@ -2,6 +2,9 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const VentaDiaria = require('../models/VentaDiaria');
 const FciIngreso = require('../models/FciIngreso');
+const FciPlato = require('../models/FciPlato');
+const FciPlatoVenta = require('../models/FciPlatoVenta');
+const FciPlatoAjuste = require('../models/FciPlatoAjuste');
 
 const router = express.Router();
 router.use(auth);
@@ -97,6 +100,100 @@ router.put('/ingresos', async (req, res) => {
     await FciIngreso.updateOne(
       { operacion: String(operacion), periodo: periodoDe(lunes) },
       { $set: { qty: qtyOk, ticket: ticketOk, comercial: num(comercial) || 0, updatedBy: req.user.username || '' } },
+      { upsert: true },
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Paso 2: platos ──────────────────────────────────────────────
+// Ratio = platos vendidos en las 4 semanas base / pax o transacciones de esas semanas × 1000, por canal.
+// Proyección = ratio × pax/transacciones del paso 1 (propuesta + cambios guardados).
+router.get('/platos', async (req, res) => {
+  try {
+    const operacion = String(req.query.operacion || '');
+    const lunes = lunesObjetivo(req.query.semana);
+    if (!operacion || !lunes) return res.status(400).json({ error: 'Falta operación o semana' });
+    const periodo = periodoDe(lunes);
+    const lunesActual = lunesDe(hoyLima());
+    const corte = lunes < lunesActual ? lunes : lunesActual;
+    const base = Array.from({ length: SEMANAS_BASE }, (_, i) => sumar(corte, -7 * (SEMANAS_BASE - i)));
+    const periodos = base.map(periodoDe);
+
+    const [venta, filas, platos, ingreso, guardado] = await Promise.all([
+      VentaDiaria.find({ operacion, tipoDocumento: 'VENTA', canal: { $ne: 'OTROS' }, fecha: { $gte: base[0], $lt: corte } },
+        'canal fecha pax tickets').lean(),
+      FciPlatoVenta.find({ operacion, periodo: { $in: periodos }, canal: { $ne: 'OTROS' } }, '-_id').lean(),
+      FciPlato.find({ operacion }, '-_id').lean(),
+      FciIngreso.findOne({ operacion, periodo }).lean(),
+      FciPlatoAjuste.findOne({ operacion, periodo }).lean(),
+    ]);
+    // Semanas base que sí traen detalle de platos (si falta alguna, no debe diluir el ratio).
+    const conDetalle = periodos.filter(p => filas.some(f => f.periodo === p));
+
+    const qty = {}; // canal -> semana -> día
+    venta.forEach(d => {
+      const s = base.findIndex(l => d.fecha >= l && d.fecha < sumar(l, 7));
+      const c = qty[d.canal] || (qty[d.canal] = base.map(() => Array(7).fill(0)));
+      c[s][Math.floor((d.fecha - base[s]) / DIA)] += CANALES_PAX.has(d.canal) ? d.pax : d.tickets;
+    });
+    // El detalle no separa HABERES: sus platos vienen dentro de EN EL LOCAL.
+    const juntar = !filas.some(f => f.canal === 'HABERES');
+    const origen = canal => canal === 'EN EL LOCAL' && juntar ? ['EN EL LOCAL', 'HABERES'] : [canal];
+    const nombres = new Set([...Object.keys(qty), ...filas.map(f => f.canal)]);
+    if (juntar) nombres.delete('HABERES');
+
+    const pos = c => { const i = ORDEN.indexOf(c); return i < 0 ? ORDEN.length : i; };
+    const canales = [...nombres].sort((a, b) => pos(a) - pos(b) || a.localeCompare(b)).map(canal => {
+      // COMERCIAL se pronostica en importe: no tiene pax, solo ajustes manuales.
+      const fuentes = canal === 'COMERCIAL' ? [] : origen(canal).filter(c => qty[c]);
+      let historico = 0, proyectado = 0;
+      fuentes.forEach(c => {
+        historico += qty[c].reduce((t, dias, s) => t + (conDetalle.includes(periodos[s]) ? dias.reduce((a, b) => a + b, 0) : 0), 0);
+        for (let d = 0; d < 7; d++) {
+          proyectado += ingreso?.qty?.[c]?.[d] ?? Math.round(qty[c].reduce((a, dias) => a + dias[d], 0) / SEMANAS_BASE);
+        }
+      });
+      return { canal, historico, proyectado, incluyeHaberes: fuentes.includes('HABERES') && canal === 'EN EL LOCAL' };
+    });
+
+    const porPlato = new Map();
+    const plato = (tipo, inforest, nombre) => {
+      const k = `${tipo}-${inforest}`;
+      if (!porPlato.has(k)) porPlato.set(k, { k, tipo, inforest, nombre, ventas: {} });
+      return porPlato.get(k);
+    };
+    platos.forEach(p => plato(p.tipo, p.inforest, p.nombre));
+    filas.forEach(f => {
+      const p = plato(f.tipo, f.inforest, f.nombre);
+      const v = p.ventas[f.canal] || (p.ventas[f.canal] = periodos.map(() => 0));
+      v[periodos.indexOf(f.periodo)] += f.cantidad;
+    });
+
+    res.json({
+      operacion, periodo, lunes: iso(lunes), hasta: iso(sumar(lunes, 6)),
+      periodos, conDetalle, canales, platos: [...porPlato.values()],
+      ajustes: guardado?.ajustes || {},
+      guardado: guardado ? { updatedBy: guardado.updatedBy, updatedAt: guardado.updatedAt } : null,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/platos', async (req, res) => {
+  try {
+    const { operacion, semana, ajustes } = req.body || {};
+    const lunes = semana && lunesObjetivo(semana);
+    if (!operacion || !lunes || !ajustes) return res.status(400).json({ error: 'Faltan datos' });
+    const limpio = {};
+    Object.entries(ajustes).filter(([c]) => /^[^.$]{1,40}$/.test(c)).forEach(([c, platos]) => {
+      Object.entries(platos || {}).filter(([k]) => /^[A-Z]*-\d+$/.test(k)).forEach(([k, v]) => {
+        const e = Number(v?.e) || 0, o = Number(v?.o) || 0;
+        if (e || o) (limpio[c] = limpio[c] || {})[k] = { e, o };
+      });
+    });
+    await FciPlatoAjuste.updateOne(
+      { operacion: String(operacion), periodo: periodoDe(lunes) },
+      { $set: { ajustes: limpio, updatedBy: req.user.username || '' } },
       { upsert: true },
     );
     res.json({ ok: true });

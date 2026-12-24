@@ -1,4 +1,4 @@
-const CACHE = 'pedidos-v8';
+const CACHE = 'pedidos-v9';
 const STATIC = ['/', '/app.js', '/costoProduccion.js', '/fci.js', '/styles.css', '/manifest.json', '/icon.svg'];
 
 // Instalar: cachear recursos estáticos
