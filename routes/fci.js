@@ -209,10 +209,35 @@ router.put('/platos', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Venta bruta estimada del paso 1: cantidad (propuesta + cambios) × ticket, más el importe de COMERCIAL.
+async function ventaEstimada(operacion, lunes) {
+  const lunesActual = lunesDe(hoyLima());
+  const corte = lunes < lunesActual ? lunes : lunesActual;
+  const desde = sumar(corte, -7 * SEMANAS_BASE);
+  const [docs, ingreso] = await Promise.all([
+    VentaDiaria.find({ operacion, tipoDocumento: 'VENTA', canal: { $nin: ['OTROS', 'COMERCIAL'] }, fecha: { $gte: desde, $lt: corte } },
+      'canal fecha pax tickets venta').lean(),
+    FciIngreso.findOne({ operacion, periodo: periodoDe(lunes) }).lean(),
+  ]);
+  const canales = {};
+  docs.forEach(d => {
+    const c = canales[d.canal] || (canales[d.canal] = { dias: Array(7).fill(0), venta: 0 });
+    c.dias[(d.fecha.getUTCDay() + 6) % 7] += CANALES_PAX.has(d.canal) ? d.pax : d.tickets;
+    c.venta += d.venta;
+  });
+  return Object.entries(canales).reduce((total, [canal, c]) => {
+    const cantidad = c.dias.reduce((s, q, d) => s + (ingreso?.qty?.[canal]?.[d] ?? Math.round(q / SEMANAS_BASE)), 0);
+    const base = c.dias.reduce((a, b) => a + b, 0);
+    const ticket = ingreso?.ticket?.[canal] ?? (base ? Math.round(c.venta / base * 100) / 100 : 0);
+    return total + cantidad * ticket;
+  }, ingreso?.comercial || 0);
+}
+
 // ── Paso 3: RQ de insumos ───────────────────────────────────────
 // Platos esperados (paso 2) → explosión de recetas. Saldo al cierre = conteo + ingreso − consumo (mínimo 0).
 // RQ = explosión + seguridad (20%) − saldo + ajuste (mínimo 0); el ajuste y el reparto se aplican en pantalla.
 const SEGURIDAD = 0.20;
+const RECARGOS = 20.5; // IGV + recargo al consumo (%) que se quita a la venta bruta; editable en pantalla
 const CANAL_RECETA = { 'PARA LLEVAR': 'llevar', DELIVERY: 'delivery' }; // los demás canales usan "mesa"
 
 router.get('/rq', async (req, res) => {
@@ -236,6 +261,7 @@ router.get('/rq', async (req, res) => {
       ]),
       FciRqAjuste.findOne({ operacion, periodo }).lean(),
     ]);
+    const ventaBruta = await ventaEstimada(operacion, lunes);
 
     // Un producto puede tener varios códigos: todo se suma en su código principal.
     const principal = new Map(), ficha = new Map();
@@ -298,6 +324,7 @@ router.get('/rq', async (req, res) => {
       sincronizadoEn: odooItems[0]?.sincronizadoEn || null, hayIngreso,
       sinReceta: [...sinReceta].sort((a, b) => b[1] - a[1]).map(([nombre, cantidad]) => ({ nombre, cantidad })),
       filas, items: guardado?.items || {},
+      ventaBruta, recargos: guardado?.recargos ?? RECARGOS,
       guardado: guardado ? { updatedBy: guardado.updatedBy, updatedAt: guardado.updatedAt } : null,
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -305,7 +332,7 @@ router.get('/rq', async (req, res) => {
 
 router.put('/rq', async (req, res) => {
   try {
-    const { operacion, semana, items } = req.body || {};
+    const { operacion, semana, items, recargos } = req.body || {};
     const lunes = semana && lunesObjetivo(semana);
     if (!operacion || !lunes || !items) return res.status(400).json({ error: 'Faltan datos' });
     const limpio = {};
@@ -316,7 +343,7 @@ router.put('/rq', async (req, res) => {
     });
     await FciRqAjuste.updateOne(
       { operacion: String(operacion), periodo: periodoDe(lunes) },
-      { $set: { items: limpio, updatedBy: req.user.username || '' } },
+      { $set: { items: limpio, recargos: Math.min(100, Math.max(0, Number(recargos) || 0)), updatedBy: req.user.username || '' } },
       { upsert: true },
     );
     res.json({ ok: true });

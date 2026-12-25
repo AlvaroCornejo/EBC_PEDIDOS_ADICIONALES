@@ -42,15 +42,20 @@ const enLotes = async (ids, fn) => { for (let i = 0; i < ids.length; i += 500) a
   // Productos y sus códigos (el principal y los alternos de default_code: "8, 3858").
   const productos = await odoo.searchRead('product.product', [['active', 'in', [true, false]]],
     ['default_code', 'default_code_legacy', 'name', 'uom_id', 'active'], { pagina: 2000 });
+  // Solo valen como código numérico los de la forma "8" o "8, 3858". Un servicio "13-063" NO es el ítem 13.
+  const numeros = v => (/^\s*\d+(\s*,\s*\d+)*\s*$/.test(v || '') ? v.match(/\d+/g) : []);
   const prod = {}, pidDeCodigo = {};
   for (const p of productos.sort((a, b) => Number(a.active) - Number(b.active))) { // los activos pisan a los archivados
-    // El principal es numérico (hay códigos como "853, 12039" o "1739_ARCHIVADO"); el texto original queda como alterno.
     const legacy = String(p.default_code_legacy || '').trim();
-    const codigos = [...new Set([legacy.match(/\d+/)?.[0], legacy, ...(String(p.default_code || '').match(/\d+/g) || [])].filter(Boolean))];
+    const nums = [...numeros(legacy), ...numeros(p.default_code)];
+    const codigos = [...new Set([...nums, legacy].filter(Boolean))];
     if (!codigos.length) continue;
-    prod[p.id] = { codigos, nombre: p.name, uom: p.uom_id ? p.uom_id[1] : '' };
-    codigos.forEach(c => { pidDeCodigo[c] = p.id; });
+    prod[p.id] = { codigos, nombre: p.name.trim(), uom: p.uom_id ? p.uom_id[1] : '' };
   }
+  // Primero los códigos alternos y al final los principales, para que el principal mande.
+  const ids = productos.map(p => p.id).filter(id => prod[id]);
+  ids.forEach(id => prod[id].codigos.slice(1).forEach(c => { pidDeCodigo[c] = id; }));
+  ids.forEach(id => { pidDeCodigo[prod[id].codigos[0]] = id; });
 
   // Ingreso programado por almacén: RQ de la semana en curso (los que se hicieron la semana anterior).
   const rqs = await odoo.searchRead('requirement.weekly', [['year', '=', anio], ['week_number', '=', semana],
@@ -114,14 +119,18 @@ const enLotes = async (ids, fn) => { for (let i = 0; i < ids.length; i += 500) a
   const docs = [];
   for (const [op, set] of Object.entries(items)) {
     const cia = almacenes.find(w => w.operacion === op).cia;
+    const vistos = new Map(); // dos productos con el mismo código principal: vale el dueño del código
     for (const pid of set) {
       const p = prod[pid];
-      docs.push({
+      const previo = vistos.get(p.codigos[0]);
+      if (previo && pidDeCodigo[p.codigos[0]] !== pid) continue;
+      vistos.set(p.codigos[0], {
         operacion: op, item: p.codigos[0], codigos: p.codigos, nombre: p.nombre, uom: p.uom, periodo,
         ingreso: ingreso[`${op}|${pid}`] || 0, ultimoCosto: ultima[`${cia}|${pid}`]?.costo || 0,
         costoPromedio: promedio[cia][pid] || 0, sincronizadoEn: ahora,
       });
     }
+    docs.push(...vistos.values());
   }
   console.log(`Semana ${periodo}: ${rqs.length} RQ · ${docs.length} ítems · con ingreso ${docs.filter(d => d.ingreso).length} · con última compra ${docs.filter(d => d.ultimoCosto).length}`);
   if (SIMULAR) console.log('SIMULAR: no se escribe en MongoDB.');

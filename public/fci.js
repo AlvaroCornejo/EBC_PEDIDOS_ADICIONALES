@@ -422,6 +422,13 @@ async function viewFciRq(container) {
   const rq = f => r2(Math.max(0, f.explosion + f.seguridad - f.saldo + aj(f)));
   const lunes = f => r2(rq(f) - fciSuma(dias(f)));       // negativo = el reparto excede la RQ
   const valor = f => rq(f) * f.costo;
+  const ventaNeta = () => data.ventaBruta / (1 + data.recargos / 100);
+  function cabecera() {
+    const total = fciSuma(data.filas.map(valor)), neta = ventaNeta();
+    $('fcr-total').textContent = soles(total);
+    $('fcr-neta').textContent = soles(neta);
+    $('fcr-pct').textContent = neta ? (total / neta * 100).toFixed(1) + '%' : '-';
+  }
 
   function marcarSucio(v) {
     sucio = v;
@@ -446,7 +453,7 @@ async function viewFciRq(container) {
     const tf = res.querySelector('tfoot');
     if (tf) tf.innerHTML = `<tr><td class="fci-l" colspan="10">TOTAL (${lista.length} insumos)</td><td></td><td></td>
       <td colspan="${DIAS.length + 1}"></td><td></td><td class="fci-p">${soles(fciSuma(lista.map(valor)))}</td></tr>`;
-    $('fcr-total').textContent = soles(fciSuma(data.filas.map(valor)));
+    cabecera();
   }
 
   function pintar() {
@@ -458,7 +465,13 @@ async function viewFciRq(container) {
     if (data.sinReceta.length) avisos.push(`${data.sinReceta.length} plato(s) sin receta no entran al cálculo`);
     const inp = (f, campo, v) => `<input type="number" step="any" ${campo === 'a' ? '' : 'min="0"'} class="form-control ${v ? 'fci-edit' : ''}" data-item="${esc(f.item)}" data-campo="${campo}" value="${v || ''}">`;
     res.innerHTML = `<div class="card" style="padding:14px">
-      <div style="margin-bottom:8px;font-size:13px"><b>Semana ${data.periodo % 100}</b> · RQ valorizada: <b id="fcr-total"></b> (sin IGV)
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        ${[['Venta neta estimada', 'fcr-neta'], ['RQ valorizada (sin IGV)', 'fcr-total'], ['Compra / venta neta', 'fcr-pct']].map(([t, id]) =>
+          `<div class="card" style="padding:8px 16px;min-width:170px"><div style="font-size:11px;color:var(--text-muted)">${t}</div><div id="${id}" style="font-weight:700;font-size:18px"></div></div>`).join('')}
+        <div style="font-size:11px;color:var(--text-muted);align-self:flex-end">Venta bruta ${soles(data.ventaBruta)} sin IGV + recargo
+          <input type="number" id="fcr-recargos" step="0.5" min="0" max="100" value="${data.recargos}" style="width:60px;text-align:right"> %</div>
+      </div>
+      <div style="margin-bottom:8px;font-size:13px"><b>Semana ${data.periodo % 100}</b>
         ${data.semanaConteo ? ` · conteo semana ${data.semanaConteo % 100}` : ''}
         ${avisos.map(a => `<div style="color:#b45309;font-weight:600">⚠ ${a}</div>`).join('')}
         ${data.sinReceta.length ? `<details style="margin-top:4px"><summary style="cursor:pointer">Ver platos sin receta</summary>${data.sinReceta.map(p => `${esc(p.nombre)} (${num(p.cantidad)})`).join(' · ')}</details>` : ''}</div>
@@ -494,6 +507,11 @@ async function viewFciRq(container) {
   }
 
   res.addEventListener('change', e => {
+    if (e.target.id === 'fcr-recargos') {
+      data.recargos = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+      cabecera();
+      return marcarSucio(true);
+    }
     const { item, campo } = e.target.dataset;
     if (item == null) return;
     const f = data.filas.find(x => x.item === item);
@@ -533,7 +551,7 @@ async function viewFciRq(container) {
   $('fcr-guardar').addEventListener('click', async () => {
     if (data.filas.some(f => lunes(f) < 0)) return toast('Hay insumos cuyo reparto excede la RQ (lunes negativo)', 'error');
     try {
-      await PUT('/fci/rq', { operacion: data.operacion, semana: data.lunes, items });
+      await PUT('/fci/rq', { operacion: data.operacion, semana: data.lunes, items, recargos: data.recargos });
       data.guardado = { updatedBy: S.user.username, updatedAt: new Date().toISOString() };
       marcarSucio(false);
       toast('RQ guardada', 'success');

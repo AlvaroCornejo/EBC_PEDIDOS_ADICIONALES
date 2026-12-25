@@ -5,6 +5,7 @@ const schema = new mongoose.Schema({
   operacion: { type: String, required: true },
   periodo:   { type: Number, required: true },               // semana pronosticada
   items:     { type: mongoose.Schema.Types.Mixed, default: {} }, // { item: { a: ajuste, d: [mar..dom] } }
+  recargos:  { type: Number },                               // IGV + recargo (%) para la venta neta
   updatedBy: { type: String, default: '' },
 }, { timestamps: true, minimize: false });
 schema.index({ operacion: 1, periodo: 1 }, { unique: true });

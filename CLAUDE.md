@@ -2054,3 +2054,5 @@ COMERCIAL solo admite ajustes.
 (canal mesa/llevar/delivery solo en el plato; las subrecetas se abren hasta un ítem que se pide en el RQ).
 Saldo = conteo (`InventarioSemanal`) + ingreso − consumo estimado (`ConsumoEstimadoOdoo`), mínimo 0.
 RQ = explosión × 1.2 − saldo + ajuste, mínimo 0; reparto MAR–DOM a mano, LUN = complemento (`FciRqAjuste`).
+Cabecera: venta neta estimada = venta bruta del paso 1 / (1 + IGV+recargo%, 20.5 por defecto, editable) y % RQ / venta neta.
+En `syncFciOdoo` solo son códigos numéricos los "8" o "8, 3858": un servicio "13-063" no es el ítem 13.
