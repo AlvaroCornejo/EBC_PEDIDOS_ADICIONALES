@@ -236,13 +236,17 @@ async function viewFciPlatos(container) {
   const res = $('fcp-res');
   const dec = v => v ? v.toLocaleString('en-US', { maximumFractionDigits: 1 }) : '-';
 
-  const info = () => data.canales.find(c => c.canal === canal);
-  const semanas = p => p.ventas[canal] || data.periodos.map(() => 0);
-  const vendido = p => fciSuma(semanas(p));
-  const ratio = p => info().historico ? vendido(p) / info().historico * 1000 : 0;
-  const proy = p => ratio(p) * info().proyectado / 1000;
-  const aj = p => ajustes[canal]?.[p.k] || {};
-  const total = p => Math.round(proy(p)) + (aj(p).e || 0) + (aj(p).o || 0);
+  // c = canal; sin indicar, el de la pestaña activa. La pestaña TOTAL no es un canal.
+  const info = (c = canal) => data.canales.find(x => x.canal === c);
+  const semanas = (p, c = canal) => p.ventas[c] || data.periodos.map(() => 0);
+  const vendido = (p, c = canal) => fciSuma(semanas(p, c));
+  const ratio = (p, c = canal) => info(c).historico ? vendido(p, c) / info(c).historico * 1000 : 0;
+  const proy = (p, c = canal) => ratio(p, c) * info(c).proyectado / 1000;
+  const aj = (p, c = canal) => ajustes[c]?.[p.k] || {};
+  const total = (p, c = canal) => Math.round(proy(p, c)) + (aj(p, c).e || 0) + (aj(p, c).o || 0);
+  const totalCanales = p => fciSuma(data.canales.map(c => total(p, c.canal)));
+  const tieneDato = (p, c) => vendido(p, c) || aj(p, c).e || aj(p, c).o;
+  const esTotal = () => canal === 'TOTAL';
 
   function marcarSucio(v) {
     sucio = v;
@@ -257,11 +261,11 @@ async function viewFciPlatos(container) {
     const q = $('fcp-buscar').value.trim().toLowerCase();
     const solo = $('fcp-solo').checked;
     return data.platos.filter(p => (!q || p.nombre.toLowerCase().includes(q) || String(p.inforest) === q)
-      && (!solo || vendido(p) || aj(p).e || aj(p).o));
+      && (!solo || (esTotal() ? data.canales.some(c => tieneDato(p, c.canal)) : tieneDato(p))));
   }
 
   function totales(lista) {
-    const s = f => fciSuma(lista.map(f));
+    const s = f => fciSuma(lista.map(p => f(p)));
     const tf = res.querySelector('tfoot');
     if (tf) tf.innerHTML = `<tr><td class="fci-l" colspan="3">TOTAL (${lista.length} platos)</td>
       ${data.periodos.map((_, i) => `<td>${dec(s(p => semanas(p)[i]))}</td>`).join('')}
@@ -269,8 +273,26 @@ async function viewFciPlatos(container) {
       <td>${dec(s(p => aj(p).e || 0))}</td><td>${dec(s(p => aj(p).o || 0))}</td><td class="fci-p">${dec(s(total))}</td></tr>`;
   }
 
+  // Pestaña TOTAL: platos esperados de cada canal y la suma, solo lectura.
+  function pintarTotal() {
+    const lista = visibles().map(p => ({ p, t: totalCanales(p) })).sort((a, b) => b.t - a.t || a.p.nombre.localeCompare(b.p.nombre));
+    const suma = f => fciSuma(lista.map(x => f(x.p)));
+    res.innerHTML = `<div class="card" style="padding:14px">
+      <div style="margin-bottom:8px;font-size:13px"><b>Semana ${data.periodo % 100}</b> · platos esperados por canal</div>
+      <div class="table-wrap" style="max-height:65vh;overflow:auto"><table class="data-table fci-t" style="font-size:12px">
+        <thead><tr><th class="fci-l">Tipo</th><th class="fci-l">Código</th><th class="fci-l">Plato</th>
+          ${data.canales.map(c => `<th>${esc(FCI_NOMBRE[c.canal] || c.canal)}</th>`).join('')}<th class="fci-p">TOTAL</th></tr></thead>
+        <tbody>${lista.map(({ p, t }) => `<tr><td class="fci-l">${esc(p.tipo)}</td><td class="fci-l">${p.inforest}</td><td class="fci-l">${esc(p.nombre)}</td>
+          ${data.canales.map(c => `<td>${dec(total(p, c.canal))}</td>`).join('')}<td class="fci-p">${dec(t)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td class="fci-l" colspan="3">TOTAL (${lista.length} platos)</td>
+          ${data.canales.map(c => `<td>${dec(suma(p => total(p, c.canal)))}</td>`).join('')}<td class="fci-p">${dec(suma(totalCanales))}</td></tr></tfoot></table></div></div>`;
+  }
+
   function pintar() {
-    $('fcp-canales').innerHTML = data.canales.map(c => `<button class="btn btn-sm ${c.canal === canal ? 'btn-primary' : 'btn-outline'}" data-c="${esc(c.canal)}">${esc(FCI_NOMBRE[c.canal] || c.canal)}</button>`).join('');
+    const boton = (id, texto) => `<button class="btn btn-sm ${id === canal ? 'btn-primary' : 'btn-outline'}" data-c="${esc(id)}">${esc(texto)}</button>`;
+    $('fcp-canales').innerHTML = data.canales.map(c => boton(c.canal, FCI_NOMBRE[c.canal] || c.canal)).join('')
+      + (data.canales.length ? boton('TOTAL', 'TOTAL') : '');
+    if (esTotal() && data.canales.length) return pintarTotal();
     const c = info();
     if (!c) { res.innerHTML = '<div class="card" style="padding:14px">No hay canales con venta para esta operación.</div>'; return; }
     const lista = visibles().sort((a, b) => vendido(b) - vendido(a) || a.nombre.localeCompare(b.nombre));
@@ -307,7 +329,7 @@ async function viewFciPlatos(container) {
       data = d;
       $('fcp-semana').value = d.lunes;
       ajustes = structuredClone(d.ajustes);
-      if (!d.canales.some(c => c.canal === canal)) canal = d.canales[0]?.canal || '';
+      if (canal !== 'TOTAL' && !d.canales.some(c => c.canal === canal)) canal = d.canales[0]?.canal || '';
       pintar();
       marcarSucio(false);
     } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
