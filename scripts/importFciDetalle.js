@@ -23,6 +23,8 @@ const str  = v => String(cellVal(v) ?? '').trim();
 const num  = v => { const n = Number(cellVal(v)); return Number.isFinite(n) ? n : 0; };
 const norm = s => str(s).toUpperCase();
 const op   = v => OPERACION[norm(v)] || norm(v);
+// Canales que en este Excel tienen otro nombre que en la venta diaria.
+const CANAL = { 'CAMP HABERES': 'HABERES' };
 
 function hoja(wb, nombre, columnas) {
   const ws = wb.getWorksheet(nombre);
@@ -44,7 +46,7 @@ function hoja(wb, nombre, columnas) {
   const ventas = new Map();
   hoja(wb, 'DETALLE_FCI', ['OPERACION', 'INFOREST', 'PRODUCTO', 'TIPO', 'CANAL', 'AÑO', 'SEMANA', 'CANTIDAD']).forEach(g => {
     const d = { operacion: op(g('OPERACION')), tipo: norm(g('TIPO')), inforest: num(g('INFOREST')), nombre: str(g('PRODUCTO')),
-      canal: norm(g('CANAL')), periodo: num(g('AÑO')) * 100 + num(g('SEMANA')), cantidad: num(g('CANTIDAD')) };
+      canal: CANAL[norm(g('CANAL'))] || norm(g('CANAL')), periodo: num(g('AÑO')) * 100 + num(g('SEMANA')), cantidad: num(g('CANTIDAD')) };
     if (!d.operacion || !d.inforest || !d.canal || !num(g('AÑO')) || !num(g('SEMANA'))) return;
     const k = [d.operacion, d.tipo, d.inforest, d.canal, d.periodo].join('|');
     if (ventas.has(k)) ventas.get(k).cantidad += d.cantidad; else ventas.set(k, d);
