@@ -6,6 +6,7 @@ const schema = new mongoose.Schema({
   tipo:      { type: String, default: '' },   // PRD / PRP
   inforest:  { type: Number, required: true },
   nombre:    { type: String, default: '' },
+  spring:    { type: Number, default: 0 },    // código de la receta (RecetaCosteo.item)
 }, { versionKey: false });
 
 module.exports = mongoose.model('FciPlato', schema);

@@ -5,6 +5,11 @@ const FciIngreso = require('../models/FciIngreso');
 const FciPlato = require('../models/FciPlato');
 const FciPlatoVenta = require('../models/FciPlatoVenta');
 const FciPlatoAjuste = require('../models/FciPlatoAjuste');
+const FciOdooItem = require('../models/FciOdooItem');
+const FciRqAjuste = require('../models/FciRqAjuste');
+const RecetaCosteoDetalle = require('../models/RecetaCosteoDetalle');
+const ConsumoEstimadoOdoo = require('../models/ConsumoEstimadoOdoo');
+const InventarioSemanal = require('../models/InventarioSemanal');
 
 const router = express.Router();
 router.use(auth);
@@ -109,11 +114,7 @@ router.put('/ingresos', async (req, res) => {
 // ── Paso 2: platos ──────────────────────────────────────────────
 // Ratio = platos vendidos en las 4 semanas base / pax o transacciones de esas semanas × 1000, por canal.
 // Proyección = ratio × pax/transacciones del paso 1 (propuesta + cambios guardados).
-router.get('/platos', async (req, res) => {
-  try {
-    const operacion = String(req.query.operacion || '');
-    const lunes = lunesObjetivo(req.query.semana);
-    if (!operacion || !lunes) return res.status(400).json({ error: 'Falta operación o semana' });
+async function calcularPlatos(operacion, lunes) {
     const periodo = periodoDe(lunes);
     const lunesActual = lunesDe(hoyLima());
     const corte = lunes < lunesActual ? lunes : lunesActual;
@@ -158,24 +159,32 @@ router.get('/platos', async (req, res) => {
     });
 
     const porPlato = new Map();
-    const plato = (tipo, inforest, nombre) => {
+    const plato = (tipo, inforest, nombre, spring) => {
       const k = `${tipo}-${inforest}`;
-      if (!porPlato.has(k)) porPlato.set(k, { k, tipo, inforest, nombre, ventas: {} });
+      if (!porPlato.has(k)) porPlato.set(k, { k, tipo, inforest, nombre, spring: spring || 0, ventas: {} });
       return porPlato.get(k);
     };
-    platos.forEach(p => plato(p.tipo, p.inforest, p.nombre));
+    platos.forEach(p => plato(p.tipo, p.inforest, p.nombre, p.spring));
     filas.forEach(f => {
       const p = plato(f.tipo, f.inforest, f.nombre);
       const v = p.ventas[f.canal] || (p.ventas[f.canal] = periodos.map(() => 0));
       v[periodos.indexOf(f.periodo)] += f.cantidad;
     });
 
-    res.json({
+    return {
       operacion, periodo, lunes: iso(lunes), hasta: iso(sumar(lunes, 6)),
       periodos, conDetalle, canales, platos: [...porPlato.values()],
       ajustes: guardado?.ajustes || {},
       guardado: guardado ? { updatedBy: guardado.updatedBy, updatedAt: guardado.updatedAt } : null,
-    });
+    };
+}
+
+router.get('/platos', async (req, res) => {
+  try {
+    const operacion = String(req.query.operacion || '');
+    const lunes = lunesObjetivo(req.query.semana);
+    if (!operacion || !lunes) return res.status(400).json({ error: 'Falta operación o semana' });
+    res.json(await calcularPlatos(operacion, lunes));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -194,6 +203,120 @@ router.put('/platos', async (req, res) => {
     await FciPlatoAjuste.updateOne(
       { operacion: String(operacion), periodo: periodoDe(lunes) },
       { $set: { ajustes: limpio, updatedBy: req.user.username || '' } },
+      { upsert: true },
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Paso 3: RQ de insumos ───────────────────────────────────────
+// Platos esperados (paso 2) → explosión de recetas. Saldo al cierre = conteo + ingreso − consumo (mínimo 0).
+// RQ = explosión + seguridad (20%) − saldo + ajuste (mínimo 0); el ajuste y el reparto se aplican en pantalla.
+const SEGURIDAD = 0.20;
+const CANAL_RECETA = { 'PARA LLEVAR': 'llevar', DELIVERY: 'delivery' }; // los demás canales usan "mesa"
+
+router.get('/rq', async (req, res) => {
+  try {
+    const operacion = String(req.query.operacion || '');
+    const lunes = lunesObjetivo(req.query.semana);
+    if (!operacion || !lunes) return res.status(400).json({ error: 'Falta operación o semana' });
+    const datos = await calcularPlatos(operacion, lunes);
+    const periodo = datos.periodo;
+    const semanaActual = periodoDe(lunesDe(hoyLima()));
+
+    const [odooItems, recetas, estimados, itemsRq, ultimoConteo, guardado] = await Promise.all([
+      FciOdooItem.find({ operacion }, '-_id').lean(),
+      RecetaCosteoDetalle.find({ operacion }, '-_id item insumo nombreInsumo cantidad batch mesa llevar delivery').lean(),
+      ConsumoEstimadoOdoo.find({ operacion, añosem: semanaActual }, '-_id item cantidad').lean(),
+      ConsumoEstimadoOdoo.distinct('item', { operacion }),
+      InventarioSemanal.aggregate([
+        { $match: { operacion } },
+        { $group: { _id: { $add: [{ $multiply: ['$anio', 100] }, '$semana'] } } },
+        { $match: { _id: { $lte: semanaActual } } }, { $sort: { _id: -1 } }, { $limit: 1 },
+      ]),
+      FciRqAjuste.findOne({ operacion, periodo }).lean(),
+    ]);
+
+    // Un producto puede tener varios códigos: todo se suma en su código principal.
+    const principal = new Map(), ficha = new Map();
+    odooItems.forEach(o => { ficha.set(o.item, o); o.codigos.forEach(c => principal.set(c, o.item)); });
+    const cod = c => principal.get(String(c)) || String(c);
+
+    const receta = new Map(); // ítem → sus líneas
+    recetas.forEach(r => { const k = cod(r.item); (receta.get(k) || receta.set(k, []).get(k)).push(r); });
+    const sePide = new Set(itemsRq.map(cod)); // ítems que van en el RQ: ahí se detiene la explosión
+
+    const explosion = new Map(), nombres = new Map(), sinReceta = new Map();
+    const agregar = (item, q) => explosion.set(item, (explosion.get(item) || 0) + q);
+    const explotar = (item, q, canal, camino) => {
+      // El canal (mesa/llevar/delivery) filtra solo la receta del plato; las subrecetas van completas.
+      receta.get(item).filter(l => !canal || l[canal]).forEach(l => {
+        const insumo = cod(l.insumo), necesario = q * l.cantidad / (l.batch || 1);
+        if (!nombres.has(insumo)) nombres.set(insumo, l.nombreInsumo);
+        if (receta.has(insumo) && !sePide.has(insumo) && !camino.has(insumo)) explotar(insumo, necesario, null, new Set([...camino, insumo]));
+        else agregar(insumo, necesario);
+      });
+    };
+
+    const platoDe = new Map(datos.platos.map(p => [p.k, p]));
+    datos.canales.forEach(c => {
+      datos.platos.forEach(p => {
+        const venta = (p.ventas[c.canal] || []).reduce((a, b) => a + b, 0);
+        const a = datos.ajustes[c.canal]?.[p.k] || {};
+        const q = Math.max(0, Math.round(c.historico ? venta / c.historico * c.proyectado : 0) + (a.e || 0) + (a.o || 0));
+        if (!q) return;
+        const item = cod(platoDe.get(p.k).spring);
+        if (receta.has(item)) explotar(item, q, CANAL_RECETA[c.canal] || 'mesa', new Set([item]));
+        else if (sePide.has(item)) agregar(item, q); // se compra y se vende tal cual
+        else sinReceta.set(p.nombre, (sinReceta.get(p.nombre) || 0) + q);
+      });
+    });
+
+    const semanaConteo = ultimoConteo[0]?._id || 0;
+    const conteos = semanaConteo ? await InventarioSemanal.find(
+      { operacion, anio: Math.floor(semanaConteo / 100), semana: semanaConteo % 100 }, '-_id item conteo').lean() : [];
+    const acumular = (filas, campo) => filas.reduce((m, f) => m.set(cod(f.item), (m.get(cod(f.item)) || 0) + f[campo]), new Map());
+    const conteo = acumular(conteos, 'conteo'), consumo = acumular(estimados, 'cantidad');
+    const hayIngreso = odooItems.some(o => o.periodo === semanaActual);
+
+    const todos = new Set([...explosion.keys(), ...consumo.keys(), ...Object.keys(guardado?.items || {})]);
+    const filas = [...todos].map(item => {
+      const o = ficha.get(item);
+      const exp = explosion.get(item) || 0, inv = conteo.get(item) || 0, con = consumo.get(item) || 0;
+      const ing = hayIngreso ? (o?.ingreso || 0) : 0;
+      return {
+        item, nombre: o?.nombre || nombres.get(item) || '', uom: o?.uom || '',
+        explosion: exp, seguridad: exp * SEGURIDAD, conteo: inv, ingreso: ing, consumo: con,
+        saldo: Math.max(0, inv + ing - con),
+        costo: o?.ultimoCosto || o?.costoPromedio || 0,
+        origenCosto: o?.ultimoCosto ? 'última' : o?.costoPromedio ? 'promedio' : '',
+      };
+    });
+
+    res.json({
+      operacion, periodo, lunes: datos.lunes, hasta: datos.hasta, semanaActual, semanaConteo,
+      sincronizadoEn: odooItems[0]?.sincronizadoEn || null, hayIngreso,
+      sinReceta: [...sinReceta].sort((a, b) => b[1] - a[1]).map(([nombre, cantidad]) => ({ nombre, cantidad })),
+      filas, items: guardado?.items || {},
+      guardado: guardado ? { updatedBy: guardado.updatedBy, updatedAt: guardado.updatedAt } : null,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/rq', async (req, res) => {
+  try {
+    const { operacion, semana, items } = req.body || {};
+    const lunes = semana && lunesObjetivo(semana);
+    if (!operacion || !lunes || !items) return res.status(400).json({ error: 'Faltan datos' });
+    const limpio = {};
+    Object.entries(items).filter(([k]) => /^[^.$]{1,30}$/.test(k)).forEach(([k, v]) => {
+      const a = Number(v?.a) || 0;
+      const d = Array.from({ length: 6 }, (_, i) => Math.max(0, Number(v?.d?.[i]) || 0));
+      if (a || d.some(Boolean)) limpio[k] = { a, d };
+    });
+    await FciRqAjuste.updateOne(
+      { operacion: String(operacion), periodo: periodoDe(lunes) },
+      { $set: { items: limpio, updatedBy: req.user.username || '' } },
       { upsert: true },
     );
     res.json({ ok: true });

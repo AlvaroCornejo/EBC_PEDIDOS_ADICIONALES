@@ -53,8 +53,8 @@ function hoja(wb, nombre, columnas) {
   });
 
   const platos = new Map();
-  hoja(wb, 'HOMOLOGACIONES', ['OPERACION', 'TIPO', 'INFOREST', 'NOMBRE']).forEach(g => {
-    const p = { operacion: op(g('OPERACION')), tipo: norm(g('TIPO')), inforest: num(g('INFOREST')), nombre: str(g('NOMBRE')) };
+  hoja(wb, 'HOMOLOGACIONES', ['OPERACION', 'TIPO', 'INFOREST', 'NOMBRE', 'SPRING']).forEach(g => {
+    const p = { operacion: op(g('OPERACION')), tipo: norm(g('TIPO')), inforest: num(g('INFOREST')), nombre: str(g('NOMBRE')), spring: num(g('SPRING')) };
     if (p.operacion && p.inforest) platos.set([p.operacion, p.tipo, p.inforest].join('|'), p);
   });
 

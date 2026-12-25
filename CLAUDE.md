@@ -2047,3 +2047,10 @@ semana ISO); la propuesta se recalcula.
 Ratio por canal = platos de las 4 semanas base / pax o transacciones × 1000; esperado = ratio × proyección del paso 1
 + ajuste evento + otros ajustes (`FciPlatoAjuste`). El detalle no trae HABERES: se suma a EN EL LOCAL.
 COMERCIAL solo admite ajustes.
+
+**Paso 3 (RQ)**: `scripts/syncFciOdoo.js` (`sync-fci-odoo.bat`, paso 27 de sync-master, solo lectura) deja en
+`FciOdooItem` el ingreso programado de la semana (OC confirmadas de los RQ Programado/Adicional + despacho de planta),
+última compra y costo promedio. Explosión: platos del paso 2 → `RecetaCosteoDetalle` por el código SPRING
+(canal mesa/llevar/delivery solo en el plato; las subrecetas se abren hasta un ítem que se pide en el RQ).
+Saldo = conteo (`InventarioSemanal`) + ingreso − consumo estimado (`ConsumoEstimadoOdoo`), mínimo 0.
+RQ = explosión × 1.2 − saldo + ajuste, mínimo 0; reparto MAR–DOM a mano, LUN = complemento (`FciRqAjuste`).

@@ -15,7 +15,7 @@ const fciSuma = a => a.reduce((s, v) => s + v, 0);
 
 // Contenedor del FCI: una pestaña por paso.
 function viewFci(container) {
-  const pasos = [['ingresos', '1. Ingresos', viewFciIngresos], ['platos', '2. Platos', viewFciPlatos]];
+  const pasos = [['ingresos', '1. Ingresos', viewFciIngresos], ['platos', '2. Platos', viewFciPlatos], ['rq', '3. RQ', viewFciRq]];
   container.innerHTML = `<div style="display:flex;gap:6px;padding:8px 16px 0">${pasos.map(p => `<button class="btn btn-outline btn-sm" data-paso="${p[0]}">Paso ${p[1]}</button>`).join('')}</div><div id="fci-paso"></div>`;
   const botones = [...container.querySelectorAll('[data-paso]')];
   const ir = id => {
@@ -379,5 +379,173 @@ async function viewFciPlatos(container) {
     opAnterior = $('fcp-op').value;
     await cargar();
     semAnterior = $('fcp-semana').value;
+  } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
+}
+
+// ── Paso 3: RQ = explosión + 20% − saldo estimado + ajuste; reparto a mano de martes a domingo ──
+async function viewFciRq(container) {
+  let data = null, items = {}, sucio = false;
+  const DIAS = ['MAR', 'MIE', 'JUE', 'VIE', 'SAB', 'DOM'];
+  container.innerHTML = `
+    <style>
+      .fci-t td,.fci-t th{text-align:right;white-space:nowrap}
+      .fci-t .fci-l{text-align:left}
+      .fci-t input{width:64px;text-align:right;padding:2px 4px;background:#e0f2fe}
+      .fci-t input.fci-edit{background:#fef08a}
+      .fci-t tfoot td{font-weight:700;border-top:2px solid var(--border)}
+      .fci-t .fci-p{background:#eef2ff;font-weight:600}
+      .fci-t .fci-mal{color:#b91c1c;font-weight:700}
+      .fci-t thead th{position:sticky;top:0;z-index:1}
+    </style>
+    <div class="page-header"><div class="page-title">🧮 FCI — Paso 3: RQ de insumos</div></div>
+    <div class="page-body">
+      <div class="card mb-16" style="padding:14px">
+        <div class="filter-bar" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div><label class="form-label">Operación</label><select id="fcr-op" class="form-control" style="width:160px"></select></div>
+          <div><label class="form-label">Semana a pronosticar</label><input type="date" id="fcr-semana" class="form-control" style="width:170px"></div>
+          <div><label class="form-label">Buscar insumo</label><input type="text" id="fcr-buscar" class="form-control" style="width:220px" placeholder="Nombre o código"></div>
+          <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="fcr-solo" checked> Solo con RQ o ajuste</label>
+          <button class="btn btn-primary" id="fcr-guardar" disabled>💾 Guardar</button>
+          <span id="fcr-info" class="text-muted" style="font-size:12px"></span>
+        </div>
+      </div>
+      <div id="fcr-res"></div>
+    </div>`;
+  const $ = id => document.getElementById(id);
+  const res = $('fcr-res');
+  const r2 = v => Math.round(v * 100) / 100;
+  const num = v => v ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '-';
+  const soles = v => v ? 'S/ ' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
+
+  const aj = f => items[f.item]?.a || 0;
+  const dias = f => items[f.item]?.d || [0, 0, 0, 0, 0, 0];
+  const rq = f => r2(Math.max(0, f.explosion + f.seguridad - f.saldo + aj(f)));
+  const lunes = f => r2(rq(f) - fciSuma(dias(f)));       // negativo = el reparto excede la RQ
+  const valor = f => rq(f) * f.costo;
+
+  function marcarSucio(v) {
+    sucio = v;
+    container.dataset.sucio = v ? '1' : '';
+    $('fcr-guardar').disabled = !v;
+    const g = data?.guardado;
+    $('fcr-info').textContent = v ? 'Hay cambios sin guardar'
+      : g ? `Guardado por ${g.updatedBy} el ${new Date(g.updatedAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}` : '';
+  }
+
+  function visibles() {
+    const q = $('fcr-buscar').value.trim().toLowerCase();
+    const solo = $('fcr-solo').checked;
+    return data.filas.filter(f => (!q || f.nombre.toLowerCase().includes(q) || f.item === q)
+      && (!solo || rq(f) || aj(f) || fciSuma(dias(f))));
+  }
+
+  const celdaLunes = f => lunes(f) < 0 ? `<span class="fci-mal" title="El reparto excede la RQ">excede ${num(-lunes(f))}</span>` : num(lunes(f));
+
+  function totales() {
+    const lista = visibles();
+    const tf = res.querySelector('tfoot');
+    if (tf) tf.innerHTML = `<tr><td class="fci-l" colspan="10">TOTAL (${lista.length} insumos)</td><td></td><td></td>
+      <td colspan="${DIAS.length + 1}"></td><td></td><td class="fci-p">${soles(fciSuma(lista.map(valor)))}</td></tr>`;
+    $('fcr-total').textContent = soles(fciSuma(data.filas.map(valor)));
+  }
+
+  function pintar() {
+    const lista = visibles().sort((a, b) => valor(b) - valor(a) || a.nombre.localeCompare(b.nombre));
+    const avisos = [];
+    if (!data.semanaConteo) avisos.push('No hay conteo: el inventario inicial va en cero');
+    else if (data.semanaConteo % 100 !== data.semanaActual % 100 - 1 && data.semanaConteo !== data.semanaActual) avisos.push(`El último conteo es de la semana ${data.semanaConteo % 100}`);
+    if (!data.hayIngreso) avisos.push('Sin datos de Odoo de esta semana: el ingreso programado va en cero');
+    if (data.sinReceta.length) avisos.push(`${data.sinReceta.length} plato(s) sin receta no entran al cálculo`);
+    const inp = (f, campo, v) => `<input type="number" step="any" ${campo === 'a' ? '' : 'min="0"'} class="form-control ${v ? 'fci-edit' : ''}" data-item="${esc(f.item)}" data-campo="${campo}" value="${v || ''}">`;
+    res.innerHTML = `<div class="card" style="padding:14px">
+      <div style="margin-bottom:8px;font-size:13px"><b>Semana ${data.periodo % 100}</b> · RQ valorizada: <b id="fcr-total"></b> (sin IGV)
+        ${data.semanaConteo ? ` · conteo semana ${data.semanaConteo % 100}` : ''}
+        ${avisos.map(a => `<div style="color:#b45309;font-weight:600">⚠ ${a}</div>`).join('')}
+        ${data.sinReceta.length ? `<details style="margin-top:4px"><summary style="cursor:pointer">Ver platos sin receta</summary>${data.sinReceta.map(p => `${esc(p.nombre)} (${num(p.cantidad)})`).join(' · ')}</details>` : ''}</div>
+      <div class="table-wrap" style="max-height:65vh;overflow:auto"><table class="data-table fci-t" style="font-size:12px">
+        <thead><tr><th class="fci-l">Código</th><th class="fci-l">Insumo</th><th class="fci-l">UM</th>
+          <th>Conteo</th><th>Ingreso prog.</th><th>Consumo est.</th><th>Saldo est.</th><th>Explosión</th><th>Seguridad 20%</th>
+          <th>Ajuste</th><th class="fci-p">RQ</th><th>LUN</th>${DIAS.map(d => `<th>${d}</th>`).join('')}<th>Costo</th><th class="fci-p">Valor RQ</th></tr></thead>
+        <tbody>${lista.map(f => `<tr data-fila="${esc(f.item)}"><td class="fci-l">${esc(f.item)}</td><td class="fci-l">${esc(f.nombre)}</td><td class="fci-l">${esc(f.uom)}</td>
+          <td>${num(f.conteo)}</td><td>${num(f.ingreso)}</td><td>${num(f.consumo)}</td><td>${num(f.saldo)}</td><td>${num(f.explosion)}</td><td>${num(f.seguridad)}</td>
+          <td>${inp(f, 'a', aj(f))}</td><td class="fci-p" data-c="rq">${num(rq(f))}</td><td data-c="lun">${celdaLunes(f)}</td>
+          ${DIAS.map((_, i) => `<td>${inp(f, i, dias(f)[i])}</td>`).join('')}
+          <td title="${f.origenCosto ? 'Costo ' + (f.origenCosto === 'última' ? 'de la última compra' : 'promedio') : 'Sin costo'}">${soles(f.costo)}${f.origenCosto === 'promedio' ? ' *' : ''}</td>
+          <td class="fci-p" data-c="val">${soles(valor(f))}</td></tr>`).join('')}</tbody>
+        <tfoot></tfoot></table></div>
+      <div class="text-muted" style="font-size:11px;margin-top:6px">* costo promedio (sin compra previa). El lunes es la RQ menos lo repartido de martes a domingo.</div></div>`;
+    totales();
+  }
+
+  async function cargar() {
+    const op = $('fcr-op').value;
+    if (!op) return;
+    res.innerHTML = '<div class="text-muted text-center py-24">⏳ Calculando...</div>';
+    $('fcr-guardar').disabled = true;
+    try {
+      const d = await GET(`/fci/rq?operacion=${encodeURIComponent(op)}&semana=${$('fcr-semana').value}`);
+      if (op !== $('fcr-op').value) return;
+      data = d;
+      $('fcr-semana').value = d.lunes;
+      items = structuredClone(d.items);
+      pintar();
+      marcarSucio(false);
+    } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
+  }
+
+  res.addEventListener('change', e => {
+    const { item, campo } = e.target.dataset;
+    if (item == null) return;
+    const f = data.filas.find(x => x.item === item);
+    const it = items[item] || (items[item] = { a: 0, d: [0, 0, 0, 0, 0, 0] });
+    let v = r2(Number(e.target.value) || 0);
+    if (campo === 'a') it.a = v;
+    else {
+      // El lunes no puede quedar negativo: se topa a lo que falta por repartir.
+      const libre = r2(Math.max(0, rq(f) - (fciSuma(it.d) - it.d[campo])));
+      v = Math.max(0, v);
+      if (v > libre) { v = libre; toast(`Solo quedan ${num(libre)} por repartir`, 'warning'); }
+      it.d[campo] = v;
+    }
+    e.target.value = v || '';
+    e.target.classList.toggle('fci-edit', !!v);
+    const tr = e.target.closest('tr');
+    tr.querySelector('[data-c="rq"]').textContent = num(rq(f));
+    tr.querySelector('[data-c="lun"]').innerHTML = celdaLunes(f);
+    tr.querySelector('[data-c="val"]').textContent = soles(valor(f));
+    totales();
+    marcarSucio(true);
+  });
+  let espera;
+  $('fcr-buscar').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(() => data && pintar(), 250); });
+  $('fcr-solo').addEventListener('change', () => data && pintar());
+
+  let opAnterior = '', semAnterior = '';
+  const alCambiarFiltro = async () => {
+    if (sucio && !confirm('Hay cambios sin guardar. ¿Descartarlos?')) { $('fcr-op').value = opAnterior; $('fcr-semana').value = semAnterior; return; }
+    sucio = false;
+    opAnterior = $('fcr-op').value;
+    await cargar();
+    semAnterior = $('fcr-semana').value;
+  };
+  $('fcr-op').addEventListener('change', alCambiarFiltro);
+  $('fcr-semana').addEventListener('change', alCambiarFiltro);
+  $('fcr-guardar').addEventListener('click', async () => {
+    if (data.filas.some(f => lunes(f) < 0)) return toast('Hay insumos cuyo reparto excede la RQ (lunes negativo)', 'error');
+    try {
+      await PUT('/fci/rq', { operacion: data.operacion, semana: data.lunes, items });
+      data.guardado = { updatedBy: S.user.username, updatedAt: new Date().toISOString() };
+      marcarSucio(false);
+      toast('RQ guardada', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+  });
+
+  try {
+    const ops = await GET('/fci/operaciones');
+    $('fcr-op').innerHTML = ops.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
+    if (ops.includes('AASI')) $('fcr-op').value = 'AASI';
+    opAnterior = $('fcr-op').value;
+    await cargar();
+    semAnterior = $('fcr-semana').value;
   } catch (e) { res.innerHTML = `<div class="card" style="padding:14px;color:red">${esc(e.message)}</div>`; }
 }
