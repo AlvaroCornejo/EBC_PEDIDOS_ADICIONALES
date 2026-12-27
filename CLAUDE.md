@@ -2056,3 +2056,5 @@ Saldo = conteo (`InventarioSemanal`) + ingreso − consumo estimado (`ConsumoEst
 RQ = explosión × 1.2 − saldo + ajuste, mínimo 0; reparto MAR–DOM a mano, LUN = complemento (`FciRqAjuste`).
 Cabecera: venta neta estimada = venta bruta del paso 1 / (1 + IGV+recargo%, 20.5 por defecto, editable) y % RQ / venta neta.
 En `syncFciOdoo` solo son códigos numéricos los "8" o "8, 3858": un servicio "13-063" no es el ítem 13.
+
+**Conciliación**: desde dic-2026 `importConciliacion.js` ya no carga `CobranzaErp` ni `TcMovimiento` (colecciones vacías, por espacio).
