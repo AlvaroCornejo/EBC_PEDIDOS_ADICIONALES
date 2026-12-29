@@ -20,7 +20,9 @@
  *   node scripts/enviarAdicionalesOdoo.js                    envía los pedidos pendientes
  *   node scripts/enviarAdicionalesOdoo.js --simular          muestra qué RQ crearía; no escribe nada
  *   node scripts/enviarAdicionalesOdoo.js --simular --pedido <id>   (o un pedido cualquiera, aunque no esté pendiente)
- *   node scripts/enviarAdicionalesOdoo.js --solo-borrador --pedido <id>   prueba: crea el RQ en borrador y se detiene
+ *   node scripts/enviarAdicionalesOdoo.js --solo-borrador --pedido <id>   prueba: crea el RQ en borrador (Motivo con
+ *                                                        "PRUEBA"), sin enviarlo ni aprobarlo y sin tocar MongoDB;
+ *                                                        sirve con pedidos aún sin aprobar (entran las líneas no rechazadas)
  */
 require('dotenv').config({ quiet: true });
 const dns = require('dns');
@@ -71,7 +73,9 @@ async function armarRq(p, almacenes, odoo) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('El pedido no tiene fecha requerida');
   const dia = DIAS[new Date(fecha + 'T12:00:00Z').getUTCDay()];
 
-  const lineas = p.lineas.filter(l => l.estadoLinea === 'APROBADO' && (l.cantidadSolicitada || 0) > 0);
+  // En --solo-borrador el pedido puede no estar aprobado aún: entran también las líneas pendientes
+  const lineas = p.lineas.filter(l => (l.estadoLinea === 'APROBADO' || (SOLO_BORRADOR && l.estadoLinea !== 'RECHAZADO'))
+    && (l.cantidadSolicitada || 0) > 0);
   if (!lineas.length) throw new Error('El pedido no tiene líneas aprobadas con cantidad');
   const nuevos = lineas.filter(l => l.esItemNuevo || !String(l.item || '').trim());
   if (nuevos.length) throw new Error(`Ítems nuevos sin código de Odoo: ${nuevos.map(l => l.itemNombre || '(sin nombre)').join(', ')} — créalos en Odoo o rechaza esas líneas`);
@@ -109,9 +113,10 @@ async function armarRq(p, almacenes, odoo) {
     _item: e.item, _nombre: e.nombre,
   }));
 
-  const note = `Solicitado por ${quien} en la App de Adicionales (pedido ${p.id}) el ${fmtFecha(String(p.fechaPedido || '').slice(0, 10))}. ` +
+  const note = `${SOLO_BORRADOR ? 'PRUEBA (borrador, se borra): ' : ''}Solicitado por ${quien} en la App de Adicionales (pedido ${p.id}) el ${fmtFecha(String(p.fechaPedido || '').slice(0, 10))}. ` +
+    (SOLO_BORRADOR && !p.liberadoEn ? 'Aún sin aprobar' :
     `Aprobado y liberado por ${p.liberadoPorNombre || p.aprobadoPorNombre || 'el aprobador'}` +
-    `${p.liberadoEn ? ` el ${ahoraLimaDe(p.liberadoEn)}` : ''}. Fecha requerida: ${fmtFecha(fecha)}.`;
+    `${p.liberadoEn ? ` el ${ahoraLimaDe(p.liberadoEn)}` : ''}`) + `. Fecha requerida: ${fmtFecha(fecha)}.`;
   return { wh, fecha, dia, lineasRq, note, semana: semanaIso(fecha) };
 }
 function ahoraLimaDe(iso) {
@@ -196,17 +201,17 @@ async function main() {
       } catch (err) { log(`  ERROR: ${err.message}`); errores++; }
       continue;
     }
+    if (SOLO_BORRADOR) {   // prueba: no reclama ni marca el pedido en MongoDB
+      if (!PEDIDO) { log('  --solo-borrador requiere --pedido'); break; }
+      const r = await enviarPedido(p, almacenes, odoo);
+      log(`  borrador creado: ${r.rqNombre} (id ${r.rqId}, ${r.rqEstado}); el pedido no se marca`);
+      ok++;
+      continue;
+    }
     // Reclamar el pedido (evita que dos corridas lo envíen a la vez)
     const tomado = await Pedido.findOneAndUpdate({ id: p.id, 'odoo.estado': p.odoo?.estado || 'PENDIENTE' },
       { $set: { 'odoo.estado': 'ENVIANDO', 'odoo.tomadoEn': new Date().toISOString() } });
     if (!tomado) { log('  lo tomó otra corrida; se omite'); continue; }
-    if (SOLO_BORRADOR) {
-      const r = await enviarPedido(p, almacenes, odoo);
-      log(`  borrador creado: ${r.rqNombre} (id ${r.rqId}, ${r.rqEstado}); el pedido no se marca`);
-      await Pedido.updateOne({ id: p.id }, { $set: { 'odoo.estado': p.odoo?.estado || 'PENDIENTE' } });
-      ok++;
-      continue;
-    }
     try {
       const r = await enviarPedido(p, almacenes, odoo);
       await Pedido.updateOne({ id: p.id }, { $set: {
