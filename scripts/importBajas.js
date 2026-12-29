@@ -5,7 +5,8 @@
  *   node scripts/importBajas.js
  *
  * Lee los archivos data/*ADICIONALES.xlsx (ya sincronizados por sync-excel.bat).
- * Upserta en la colección KardexBajaVenta.
+ * Upserta en la colección KardexBajaVenta, solo semanas anteriores a 202645 (desde esa semana las
+ * carga scripts/syncKardexOdoo.js desde Odoo).
  */
 
 require('dotenv').config();
@@ -102,7 +103,8 @@ async function main() {
     console.log(` ${rows.length} filas`);
   }
 
-  const docs = [...mapa.values()];
+  // Desde la semana 202645 las bajas salen de Odoo (scripts/syncKardexOdoo.js): el Excel no las pisa
+  const docs = [...mapa.values()].filter(d => d.añosem < 202645);
   console.log(`\nTotal combinado: ${docs.length} registros`);
 
   // Upsert por lotes

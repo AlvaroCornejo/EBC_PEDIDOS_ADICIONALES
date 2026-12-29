@@ -36,6 +36,11 @@ function today() {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+// Mañana (fecha requerida por defecto de un pedido adicional)
+function manana() {
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 // ─── API helpers ─────────────────────────────────────────────────
 async function api(method, path, body) {
@@ -396,11 +401,12 @@ async function viewSolicitar(container, params = {}) {
       id: pedidoData.id,
       operacion: pedidoData.operacion,
       fecha: fmtDate(pedidoData.fechaPedido),
+      fechaRequerida: pedidoData.fechaRequerida || manana(),
       lineas: pedidoData.lineas.map(l => ({ ...l })),
       editMode: hasLocked ? 'edit-revisar' : 'edit'
     };
   } else if (!editId) {
-    S.form = { id: null, operacion: S.user.operations?.[0] || (S.user.role === ROLES.ADMIN ? ALL_OPS[0] : '') || '', fecha: today(), lineas: [], editMode: 'edit' };
+    S.form = { id: null, operacion: S.user.operations?.[0] || (S.user.role === ROLES.ADMIN ? ALL_OPS[0] : '') || '', fecha: today(), fechaRequerida: manana(), lineas: [], editMode: 'edit' };
   }
 
   // Load items for current operation
@@ -432,6 +438,10 @@ async function viewSolicitar(container, params = {}) {
             <div class="form-group" style="margin:0">
               <label>Fecha del Pedido</label>
               <input type="date" id="f-fecha" class="tbl-input" value="${S.form.fecha}">
+            </div>
+            <div class="form-group" style="margin:0" title="Día en que el local necesita lo pedido: define el día y la semana del RQ Adicional en Odoo">
+              <label>Fecha Requerida</label>
+              <input type="date" id="f-fecha-req" class="tbl-input" value="${S.form.fechaRequerida || manana()}" min="${today()}">
             </div>
             <div class="total-pedido ml-auto">
               <div class="total-label">Total Pedido</div>
@@ -921,6 +931,9 @@ function setupSolicitarEvents(container) {
     S.form.fecha = e.target.value;
     refetchAllLineas();
   });
+  document.getElementById('f-fecha-req').addEventListener('change', e => {
+    S.form.fechaRequerida = e.target.value;
+  });
 
   // Add line
   document.getElementById('add-linea-btn').addEventListener('click', () => {
@@ -1192,6 +1205,8 @@ async function savePedido() {
   const btn = document.getElementById('save-pedido-btn');
   if (!S.form.operacion) return toast('Seleccione una operación', 'error');
   if (!S.form.fecha) return toast('Seleccione una fecha', 'error');
+  if (!S.form.fechaRequerida) return toast('Indique la fecha requerida', 'error');
+  if (S.form.fechaRequerida < today()) return toast('La fecha requerida no puede ser pasada', 'error');
   const lineas = S.form.lineas.filter(l => l.item || l.esItemNuevo);
   if (!lineas.length) return toast('Agregue al menos una línea con item', 'error');
   // Validar items nuevos: descripción y costo requeridos
@@ -1206,10 +1221,10 @@ async function savePedido() {
   btn.innerHTML = '<span class="spinner"></span> Guardando...';
   try {
     if (S.form.id) {
-      await PUT(`/pedidos/${S.form.id}`, { lineas, accion: 'editar', resubmit: true });
+      await PUT(`/pedidos/${S.form.id}`, { lineas, fechaRequerida: S.form.fechaRequerida, accion: 'editar', resubmit: true });
       toast('Pedido actualizado', 'success');
     } else {
-      await POST('/pedidos', { operacion: S.form.operacion, fechaPedido: S.form.fecha, lineas });
+      await POST('/pedidos', { operacion: S.form.operacion, fechaPedido: S.form.fecha, fechaRequerida: S.form.fechaRequerida, lineas });
       toast('Pedido guardado exitosamente', 'success');
     }
     navigate('mis-pedidos');
@@ -1404,7 +1419,7 @@ function pedidoCardConCheck(p, isChecked) {
         <div class="pedido-meta" style="flex:1">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-${p.estado}">${p.estado}</span></div>
           <div class="pedido-info">
-            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}
+            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)}
             ${p.aprobadoPorNombre ? ` &nbsp;·&nbsp; ✅ ${esc(p.aprobadoPorNombre)}` : ''}
             ${p.atendidoPorNombre ? ` &nbsp;·&nbsp; 🚚 ${esc(p.atendidoPorNombre)}` : ''}
           </div>
@@ -1657,18 +1672,33 @@ async function viewAprobar(container) {
         </select>
         <div style="margin-left:auto;display:flex;gap:6px">
           ${puedeExplotar() ? '<button class="btn btn-sm btn-outline" id="btn-semana-apr" title="Marca los pedidos de la lista cuya fecha va del lunes de esta semana a hoy">📅 Seleccionar semana</button><button class="btn btn-sm btn-outline" id="btn-explotar-apr" disabled>🏭 Explotar a Planta (0)</button>' : ''}
+          <button class="btn btn-sm btn-success" id="btn-liberar-apr" style="display:none" disabled title="Aprueba y libera a Compras/Planta y a Odoo los pedidos marcados (todas sus líneas auto-aprobadas)">✅ Liberar seleccionados (0)</button>
           <button class="btn btn-sm btn-outline" id="btn-print-apr">🖨️ Imprimir</button>
           <button class="btn btn-sm btn-outline" id="btn-export-apr">📥 Excel</button>
         </div>
       </div>
+      <div id="apr-aviso"></div>
       <div id="pedidos-list"><div class="loading-overlay"><span class="spinner spinner-dark"></span> Cargando...</div></div>
     </div>`;
 
   let pedidos = [];
   try { pedidos = await GET('/pedidos'); } catch (err) { toast(err.message, 'error'); }
+  // Solo el aprobador de Adicionales aprueba y libera; los demás ven los pedidos sin poder aprobar
+  try { S.puedeAprobarAdic = !!(await GET('/pedidos/permisos')).puedeAprobar; } catch { S.puedeAprobarAdic = false; }
+  document.getElementById('apr-aviso').innerHTML = S.puedeAprobarAdic
+    ? `<div class="card mb-16" style="padding:10px 14px;background:#f0fdf4;font-size:13px">Al aprobar, el pedido se <strong>libera</strong>: pasa a Compras/Planta y el servidor crea su <strong>RQ Adicional aprobado en Odoo</strong> (con el nombre del solicitante) en unos minutos. Los pedidos con todas sus líneas auto-aprobadas se pueden marcar y liberar juntos.</div>`
+    : `<div class="card mb-16" style="padding:10px 14px;background:#fffbeb;font-size:13px">Solo lectura: los pedidos adicionales los aprueba y libera el aprobador de Adicionales.</div>`;
 
   let filteredApr = [];
   const seleccion = new Set();   // ids de pedidos marcados; sobrevive a los cambios de filtro
+  const selLiberar = new Set();  // pedidos auto-aprobados marcados para liberar
+  function actualizarBotonLiberar() {
+    const b = document.getElementById('btn-liberar-apr');
+    if (!b) return;
+    b.style.display = S.puedeAprobarAdic ? '' : 'none';
+    b.textContent = `✅ Liberar seleccionados (${selLiberar.size})`;
+    b.disabled = selLiberar.size === 0;
+  }
 
   function actualizarBotonExplotar() {
     const b = document.getElementById('btn-explotar-apr');
@@ -1697,7 +1727,30 @@ async function viewAprobar(container) {
     }
     enlazarSeleccionExplotar(list, seleccion, actualizarBotonExplotar);
     actualizarBotonExplotar();
+    list.querySelectorAll('.lib-sel').forEach(chk => {
+      chk.checked = selLiberar.has(chk.dataset.id);
+      chk.addEventListener('click', e => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        if (chk.checked) selLiberar.add(chk.dataset.id); else selLiberar.delete(chk.dataset.id);
+        actualizarBotonLiberar();
+      });
+    });
+    actualizarBotonLiberar();
   }
+  document.getElementById('btn-liberar-apr').addEventListener('click', async () => {
+    const ids = [...selLiberar];
+    if (!ids.length) return;
+    if (!confirm(`¿Aprobar y liberar ${ids.length} pedido${ids.length !== 1 ? 's' : ''}? Pasan a Compras/Planta y se crea su RQ Adicional en Odoo.`)) return;
+    const b = document.getElementById('btn-liberar-apr');
+    b.disabled = true; b.textContent = '⏳';
+    try {
+      const r = await POST('/pedidos/liberar', { ids });
+      toast(`${r.liberados} liberado${r.liberados !== 1 ? 's' : ''}` + (r.omitidos?.length ? ` · ${r.omitidos.length} omitido(s): ${r.omitidos.map(o => `${o.operacion} ${o.motivo}`).join('; ')}` : ''), r.omitidos?.length ? 'error' : 'success');
+      selLiberar.clear();
+      pedidos = await GET('/pedidos');
+    } catch (err) { toast(err.message, 'error'); }
+    render();
+  });
   document.getElementById('filter-op').addEventListener('change', render);
   document.getElementById('filter-estado').addEventListener('change', render);
   document.getElementById('btn-semana-apr')?.addEventListener('click', () => {
@@ -1834,7 +1887,7 @@ function pedidoCard(p, opts = {}) {
         <div class="pedido-meta">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-${p.estado}">${p.estado}</span></div>
           <div class="pedido-info">
-            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}
+            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)}
             ${p.aprobadoPorNombre ? ` &nbsp;·&nbsp; ✅ ${esc(p.aprobadoPorNombre)}` : ''}
             ${p.atendidoPorNombre ? ` &nbsp;·&nbsp; 🚚 ${esc(p.atendidoPorNombre)}` : ''}
           </div>
@@ -1873,10 +1926,10 @@ function renderPedidosAprobar(container, pedidos) {
   container.innerHTML = pedidos.map(p => `
     <div class="pedido-card" id="pc-${p.id}">
       <div class="pedido-card-header">
-        ${chkExplotarHtml(p)}
+        ${chkExplotarHtml(p)}${chkLiberarHtml(p)}
         <div class="pedido-meta" style="flex:1">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-${p.estado}">${p.estado}</span></div>
-          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}</div>
+          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)}</div>
         </div>
         <span style="color:var(--text-muted);font-size:12px">▼</span>
       </div>
@@ -1894,7 +1947,7 @@ function renderPedidosAprobar(container, pedidos) {
             <button class="btn btn-sm btn-outline btn-export-pedido" data-id="${p.id}">📥 Excel</button>
             ${S.user.role === 'ADMIN' ? `<button class="btn btn-sm btn-danger apr-del-btn" data-id="${p.id}">🗑️ Eliminar pedido</button>` : ''}
           </div>
-          <button class="btn btn-primary apr-save-btn" data-id="${p.id}">💾 Guardar aprobación</button>
+          ${S.puedeAprobarAdic ? `<button class="btn btn-primary apr-save-btn" data-id="${p.id}" title="Guarda la decisión de cada línea; si queda aprobado, se libera a Compras/Planta y a Odoo">✅ Aprobar y liberar</button>` : ''}
         </div>
       </div>
     </div>`).join('');
@@ -1937,13 +1990,13 @@ function renderPedidosAprobar(container, pedidos) {
       if (lineaData.some(l => !l.estadoLinea)) return toast('Asigne un estado a todas las líneas', 'error');
       btn.disabled = true; btn.textContent = '⏳';
       try {
-        await PUT(`/pedidos/${id}`, { lineas: lineaData });
-        toast('Aprobación guardada', 'success');
+        const r = await PUT(`/pedidos/${id}`, { lineas: lineaData });
+        toast(r.estado === 'APROBADO' ? 'Aprobado y liberado: el RQ Adicional se crea en Odoo en unos minutos' : `Guardado: ${r.estado}`, 'success');
         card.style.opacity = '0.4';
         setTimeout(() => card.remove(), 800);
       } catch (err) {
         toast(err.message, 'error');
-        btn.disabled = false; btn.textContent = '💾 Guardar aprobación';
+        btn.disabled = false; btn.textContent = '✅ Aprobar y liberar';
       }
     });
   });
@@ -1960,7 +2013,7 @@ function renderPedidosProcesados(container, pedidos) {
         <div class="pedido-meta" style="flex:1">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-${p.estado}">${p.estado}</span></div>
           <div class="pedido-info">
-            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}
+            📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)}
             ${p.aprobadoPorNombre ? ` &nbsp;·&nbsp; ✅ ${esc(p.aprobadoPorNombre)}` : ''}
             ${p.atendidoPorNombre ? ` &nbsp;·&nbsp; 🚚 ${esc(p.atendidoPorNombre)}` : ''}
           </div>
@@ -2037,7 +2090,7 @@ function renderLineasAtenderSimple(lineas, gestionFilter, gestionRol, readonly) 
 
     return `<tr>
       <td style="font-family:monospace;font-size:12px;white-space:nowrap;color:#374151">${esc(l.item || '—')}</td>
-      <td><strong style="font-size:13px">${esc(l.itemNombre || l.item || '—')}</strong><br><button onclick="generarSolicitudDesdeDesglose()" style="margin-top:4px;font-size:11px;padding:2px 8px;background:#7c3aed;color:#fff;border:none;border-radius:4px;cursor:pointer">🏭 Genera Adicional</button></td>
+      <td><strong style="font-size:13px">${esc(l.itemNombre || l.item || '—')}</strong></td>
       <td style="font-size:13px">${esc(l.grupoCompra || '—')}</td>
       <td class="col-num" style="font-weight:600">${fmt(l.cantidadSolicitada)}</td>
       <td style="font-size:12px">${esc(l.comentarios || '')}</td>
@@ -2073,7 +2126,7 @@ function renderPedidosAtender(container, pedidos, gestionFilter = '') {
         ${chkExplotarHtml(p)}
         <div class="pedido-meta" style="flex:1">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-${p.estado}">${p.estado}</span></div>
-          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)} &nbsp;·&nbsp; ✅ ${esc(p.aprobadoPorNombre||'')}</div>
+          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)} &nbsp;·&nbsp; ✅ ${esc(p.aprobadoPorNombre||'')}</div>
         </div>
         <span style="color:var(--text-muted);font-size:12px">▼</span>
       </div>
@@ -2138,7 +2191,7 @@ function renderPedidosAtendidos(container, pedidos, gestionFilter = '') {
         ${chkExplotarHtml(p)}
         <div class="pedido-meta" style="flex:1">
           <div class="pedido-op">${esc(p.operacion)} &nbsp;<span class="badge badge-ATENDIDO">ATENDIDO</span></div>
-          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}
+          <div class="pedido-info">📅 ${fmtDate(p.fechaPedido)} ${fmtTime(p.createdAt)} &nbsp;·&nbsp; 👤 ${esc(p.solicitadoPorNombre)}${fechaReqHtml(p)}${odooHtml(p)}
             ${p.atendidoPorNombre ? ` &nbsp;·&nbsp; 🚚 ${esc(p.atendidoPorNombre)}` : ''}
           </div>
         </div>
@@ -3011,7 +3064,38 @@ window.pgVerRelacionAdelantos = async (compania, progId) => {
 // ─── Explosión consolidada de pedidos seleccionados (pantalla Aprobar) ───
 // Suma las líneas de gestión PLANTA (menos las rechazadas) de los pedidos marcados, por ítem,
 // y las explota con la base de recetas hasta insumos finales (POST /recetas/explotar).
-const puedeExplotar = () => ['ADMIN', 'OPERADOR_APROBACION', 'OPERADOR_PLANTA'].includes(S.user.role);
+// ─── Adicionales → Odoo: fecha requerida, estado del RQ Adicional y liberación de un clic ───
+const fechaReqHtml = p => {
+  const f = String(p.fechaRequerida || '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(f) ? ` &nbsp;·&nbsp; 🎯 Requerido ${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : '';
+};
+function odooHtml(p) {
+  const o = p.odoo || {};
+  const st = 'display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600';
+  if (o.estado === 'PENDIENTE' || o.estado === 'ENVIANDO')
+    return ` &nbsp;<span style="${st};background:#fef3c7;color:#92400e" title="El servidor crea el RQ Adicional en Odoo en unos minutos">⏳ Odoo: en cola</span>`;
+  if (o.estado === 'ENVIADO')
+    return ` &nbsp;<span style="${st};background:#dcfce7;color:#166534" title="RQ Adicional creado y aprobado en Odoo">🟢 ${esc(o.rqNombre || 'Odoo')}</span>`;
+  if (o.estado === 'ERROR')
+    return ` &nbsp;<span style="${st};background:#fee2e2;color:#991b1b" title="${esc(o.error || '')}">🔴 Odoo: error</span>` +
+      (S.puedeAprobarAdic ? ` <button class="btn btn-xs btn-outline" onclick="event.stopPropagation();reintentarOdoo('${esc(p.id)}')" title="${esc(o.error || '')}">↻ Reintentar</button>` : '');
+  return '';
+}
+window.reintentarOdoo = async function(id) {
+  try { await POST(`/pedidos/${encodeURIComponent(id)}/odoo-reintentar`, {}); toast('En cola para Odoo', 'success'); }
+  catch (err) { toast(err.message, 'error'); }
+};
+// Pedido SOLICITADO con todas las líneas ya decididas (auto-aprobadas): se libera de un clic
+const listoParaLiberar = p => p.estado === 'SOLICITADO' &&
+  p.lineas.every(l => ['APROBADO', 'RECHAZADO'].includes(l.estadoLinea || 'PENDIENTE'));
+const chkLiberarHtml = p => !(S.puedeAprobarAdic && listoParaLiberar(p)) ? '' : `<label onclick="event.stopPropagation()" style="display:flex;align-items:center;cursor:pointer;margin-right:10px" title="Todas las líneas están auto-aprobadas: marcar para liberar">
+          <input type="checkbox" class="lib-sel" data-id="${p.id}" style="width:16px;height:16px;accent-color:var(--success)">
+        </label>`;
+
+// Retirado (Adicionales desde Odoo): la explosión a insumos de planta la hace el corte adicional de
+// Odoo (FCI › Cortes) con las recetas de Odoo; esta usaba las recetas de Spring (EBC JERARQUIA.xlsx).
+// Lo mismo el botón "Genera Adicional" de Atender (desglose → pedido de insumos para Planta).
+const puedeExplotar = () => false;
 const chkExplotarHtml = p => !puedeExplotar() ? '' : `<label onclick="event.stopPropagation()" style="display:flex;align-items:center;cursor:pointer;margin-right:10px" title="Seleccionar para explotar a Planta">
           <input type="checkbox" class="apr-sel" data-id="${p.id}" style="width:16px;height:16px;accent-color:var(--primary)">
         </label>`;
@@ -15402,17 +15486,17 @@ async function renderAdminItems(container) {
         <select id="items-op-select">
           ${ALL_OPS.map(o => `<option value="${o}" ${o===selectedOp?'selected':''}>${o}</option>`).join('')}
         </select>
-        <button class="btn btn-sm btn-outline" id="items-sync-btn">🔄 Sincronizar desde Excel</button>
+        <button class="btn btn-sm btn-outline" id="items-sync-btn" title="Actualiza nombre, grupo y gestión desde los ítems de Odoo (RQ Programados recientes). El lote no cambia.">🔄 Sincronizar desde Odoo</button>
         <button class="btn btn-sm btn-secondary" id="items-bulk-btn" title="Poner lote=1 a todos los items de esta operación">Lote = 1 a todos</button>
         <span id="items-sync-status" style="font-size:13px"></span>
         <span class="text-muted" style="font-size:12px;margin-left:auto">${items.length} items</span>
       </div>
       ${items.length === 0
-        ? `<div class="empty-state"><div class="empty-icon">📦</div><p>No hay items cargados para ${selectedOp}.<br>Usa el botón "Sincronizar" para importar desde el Excel.</p></div>`
+        ? `<div class="empty-state"><div class="empty-icon">📦</div><p>No hay items cargados para ${selectedOp}.<br>Usa el botón "Sincronizar" para traerlos desde Odoo.</p></div>`
         : `<div class="table-wrap"><table class="items-table">
           <thead><tr>
             <th>Código</th><th>Nombre</th><th>Grupo</th>
-            <th>Gestión</th><th>Lote Compra</th><th>Activo</th><th>Guardar</th>
+            <th title="Desde Odoo: Planta si en el RQ Programado lo abastece una planta">Gestión (Odoo)</th><th>Lote Compra</th><th>Activo</th><th>Guardar</th>
           </tr></thead>
           <tbody>
             ${items.map(it => `
@@ -15420,12 +15504,7 @@ async function renderAdminItems(container) {
                 <td><strong>${esc(it.item)}</strong></td>
                 <td style="font-size:12px">${esc(it.nombre)}</td>
                 <td style="font-size:12px">${esc(it.grupoCompra)}</td>
-                <td>
-                  <select class="it-gestion" style="padding:4px 6px;border:1.5px solid var(--border);border-radius:4px;font-size:12px">
-                    <option value="COMPRAS" ${it.gestion==='COMPRAS'?'selected':''}>🛒 Compras</option>
-                    <option value="PLANTA"  ${it.gestion==='PLANTA' ?'selected':''}>🏭 Planta</option>
-                  </select>
-                </td>
+                <td style="font-size:12px">${it.gestion==='PLANTA' ? '🏭 Planta' : '🛒 Compras'}</td>
                 <td><input type="number" class="it-lote" value="${it.loteCompra||0}" min="0" step="1"></td>
                 <td style="text-align:center">
                   <input type="checkbox" class="it-activo" ${it.activo?'checked':''} style="width:16px;height:16px">
@@ -15452,7 +15531,7 @@ async function renderAdminItems(container) {
         await load();
       } catch (err) {
         status.innerHTML = `<span style="color:var(--danger)">✕ ${err.message}</span>`;
-        btn.disabled = false; btn.textContent = '🔄 Sincronizar desde Excel';
+        btn.disabled = false; btn.textContent = '🔄 Sincronizar desde Odoo';
       }
       setTimeout(() => { if (document.getElementById('items-sync-status')) document.getElementById('items-sync-status').innerHTML = ''; }, 4000);
     });
@@ -15477,12 +15556,11 @@ async function renderAdminItems(container) {
       btn.addEventListener('click', async () => {
         const row = btn.closest('tr');
         const id = row.dataset.iid;
-        const gestion   = row.querySelector('.it-gestion').value;
         const loteCompra = Number(row.querySelector('.it-lote').value) || 0;
         const activo    = row.querySelector('.it-activo').checked;
         btn.disabled = true;
         try {
-          await PUT(`/items/${id}`, { gestion, loteCompra, activo });
+          await PUT(`/items/${id}`, { loteCompra, activo });
           toast('Item actualizado', 'success');
           row.classList.toggle('inactive-row', !activo);
         } catch (err) { toast(err.message, 'error'); }

@@ -171,10 +171,11 @@ async function prepararContexto(operacion, fecha, soloItem) {
 function calcularItemData(ctx, itemKey, dbItem) {
   const { itemsMap, costosMap, kardexPorItem, reqMap, dosSemanas, date, cw, cy, añoSemAct, añoSemAnt } = ctx;
 
-  // Maestro (Odoo + MongoDB para loteCompra/gestion)
+  // Maestro de Odoo (gestión = si lo abastece una planta en el RQ Programado); loteCompra sigue en Item (app)
   const maestro       = itemsMap[itemKey] || {};
   const grupoCompra   = maestro.grupoCompra || '';
-  const gestion       = dbItem?.gestion ?? maestro.gestion ?? 'COMPRAS';
+  // (dbItem.gestion solo como respaldo mientras ItemOdoo no traiga gestión, antes de la primera corrida del sync nuevo)
+  const gestion       = maestro.gestion || dbItem?.gestion || 'COMPRAS';
   const loteCompra    = dbItem?.loteCompra ?? 0;
   const costoUnitario = costosMap[itemKey] || 0;
 
@@ -256,12 +257,13 @@ router.get('/items', async (req, res) => {
       ItemOdoo.find({ operacion }).sort({ nombre: 1 }).lean(),
       Item.find({ operacion }, { item: 1, gestion: 1, _id: 0 }).lean(),
     ]);
-    const gestion = Object.fromEntries(dbItems.map(i => [i.item, i.gestion]));
+    // Gestión de Odoo; la del maestro Item solo como respaldo si ItemOdoo aún no la trae
+    const gestionItem = Object.fromEntries(dbItems.map(i => [i.item, i.gestion]));
     // Kardex: además, los ítems con movimientos en la operación aunque no estén en el RQ Programado.
     if (req.query.kardex) items.push(...await itemsSoloKardex(operacion, new Set(items.map(i => i.item))));
     res.json(items.map(it => ({
       item: it.item, nombre: it.nombre, grupoCompra: it.grupoCompra,
-      gestion: gestion[it.item] || 'COMPRAS', costoUnitario: it.costo || 0,
+      gestion: it.gestion || gestionItem[it.item] || 'COMPRAS', costoUnitario: it.costo || 0,
     })));
   } catch (err) {
     res.status(500).json({ error: err.message });

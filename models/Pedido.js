@@ -26,7 +26,8 @@ const lineaSchema = new mongoose.Schema({
 const pedidoSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   operacion: { type: String, required: true },
-  fechaPedido: String,
+  fechaPedido: String,                 // día en que se pidió (registro)
+  fechaRequerida: { type: String, default: null },   // día en que el local lo necesita: día y semana del RQ en Odoo
   estado: { type: String, default: 'SOLICITADO' },
   solicitadoPorId: String,
   solicitadoPorNombre: String,
@@ -36,6 +37,20 @@ const pedidoSchema = new mongoose.Schema({
   atendidoPorNombre: { type: String, default: null },
   createdAt: String,
   updatedAt: String,
+  liberadoPorId:     { type: String, default: null },   // aprobador que lo liberó a Compras/Planta/Odoo
+  liberadoPorNombre: { type: String, default: null },
+  liberadoEn:        { type: String, default: null },
+  // RQ Adicional en Odoo (lo crea scripts/enviarAdicionalesOdoo.js en CORPSERV)
+  odoo: {
+    estado:    { type: String, default: '' },   // '' (no aplica) | PENDIENTE | ENVIANDO | ENVIADO | ERROR
+    rqId:      { type: Number, default: null },
+    rqNombre:  { type: String, default: '' },
+    rqEstado:  { type: String, default: '' },   // estado del RQ en Odoo (approved, …)
+    error:     { type: String, default: '' },
+    intentos:  { type: Number, default: 0 },
+    enviadoEn: { type: String, default: null },
+    tomadoEn:  { type: String, default: null },   // la corrida que lo está enviando (estado ENVIANDO)
+  },
   lineas: [lineaSchema]
 });
 

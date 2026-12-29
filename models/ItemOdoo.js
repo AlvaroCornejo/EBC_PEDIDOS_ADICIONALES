@@ -9,6 +9,9 @@ const schema = new mongoose.Schema({
   grupoCompra: { type: String, default: '' },      // categoría del producto en Odoo
   uom:         { type: String, default: '' },
   costo:       { type: Number, default: 0 },       // costo de Odoo (standard_price) de la empresa del almacén
+  productId:   { type: Number, default: null },    // product.product de Odoo (para crear el RQ Adicional)
+  gestion:     { type: String, default: 'COMPRAS' },  // PLANTA si en el RQ Programado lo abastece una planta, si no COMPRAS
+  plantaAbastece: { type: String, default: '' },   // "Planta que abastece" del RQ Programado (p.ej. GB PLANTA)
   sincronizadoEn: { type: Date },
 });
 schema.index({ operacion: 1, item: 1 }, { unique: true });

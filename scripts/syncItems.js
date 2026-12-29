@@ -1,11 +1,11 @@
 /**
- * Sincroniza la colección Item desde los Excel ADICIONALES de cada operación.
+ * Sincroniza ItemVenta desde data/EBC ITEMS_VENTA.xlsx (catálogo para flujo 86).
  *
  * Uso:
  *   node scripts/syncItems.js
  *
- * Lee data/{OPERACION} - ADICIONALES.xlsx (ya sincronizados por sync-excel.bat)
- * y hace upsert en la colección Item (misma lógica que POST /api/items/sync).
+ * La colección Item (maestro de Adicionales) ya no sale de los Excel ADICIONALES: la actualiza
+ * scripts/syncKardexOdoo.js desde Odoo.
  */
 
 require('dotenv').config();
@@ -15,10 +15,8 @@ const mongoose = require('mongoose');
 const path = require('path');
 const fs = require('fs');
 
-const Item = require('../models/Item');
 const ItemVenta = require('../models/ItemVenta');
-const Operacion = require('../models/Operacion');
-const { readItems, findFile, loadWB } = require('../routes/datos');
+const { loadWB } = require('../routes/datos');
 
 const ITEMS_VENTA_FILE = path.join(__dirname, '../data/EBC ITEMS_VENTA.xlsx');
 
@@ -27,34 +25,8 @@ async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
   console.log('Conectado.\n');
 
-  // Antes una lista fija (quedó desactualizada: incluía "GBCFR2" ya eliminado, le faltaban
-  // CORPQ/CORPFK/MUVON/GBCORP) — ahora se consulta el catálogo real (models/Operacion.js).
-  const ALL_OPS = await Operacion.distinct('codigo');
-
-  for (const operacion of ALL_OPS) {
-    process.stdout.write(`${operacion}...`);
-    const fp = findFile(operacion);
-    if (!fp) { console.log(' sin archivo, omitido'); continue; }
-
-    const wb = await loadWB(fp);
-    const excelItems = readItems(wb).map(i => ({ ...i, operacion, loteCompra: 1 }));
-    if (!excelItems.length) { console.log(' sin items en hoja "Items"'); continue; }
-
-    const ops = excelItems.map(it => ({
-      updateOne: {
-        filter: { operacion: it.operacion, item: it.item },
-        update: {
-          $set:         { nombre: it.nombre, grupoCompra: it.grupoCompra, gestion: it.gestion, activo: true },
-          $setOnInsert: { loteCompra: 1 }
-        },
-        upsert: true
-      }
-    }));
-    const result = await Item.bulkWrite(ops, { ordered: false });
-    const insertados = result.upsertedCount || 0;
-    const actualizados = result.modifiedCount || 0;
-    console.log(` total ${excelItems.length}, nuevos ${insertados}, actualizados ${actualizados}`);
-  }
+  // El maestro Item ya no se lee de los Excel ADICIONALES (Spring): lo actualiza scripts/syncKardexOdoo.js
+  // desde los ítems de Odoo (utils/itemsDesdeOdoo.js). Este script queda solo para ItemVenta.
 
   // ── ItemVenta (EBC ITEMS_VENTA.xlsx, catálogo para flujo 86) ──
   process.stdout.write('ITEMS_VENTA...');

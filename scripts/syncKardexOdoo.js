@@ -33,7 +33,9 @@
  *   ItemOdoo            ítems = productos de los RQ Programados recientes (categoría, costo de Odoo)
  *   ConsumoEstimadoOdoo consumo proyectado por semana objetivo del RQ Programado
  *   ConsumoDiarioOdoo   consumo real diario (venta + consumo) de los últimos 14 días
+ *   (gestión PLANTA/COMPRAS = si en el RQ Programado lo abastece una planta; productId de Odoo)
  * Si los RQ no se pueden leer, se mantienen los ítems y el estimado de la corrida anterior.
+ *   KardexBajaVenta     Seguimiento de Bajas: BAJA + MERMA y VENTA desde la semana 202645 (antes, Excel)
  *
  * Uso:
  *   node scripts/syncKardexOdoo.js                       lee Odoo y reemplaza KardexOdoo en MongoDB
@@ -54,6 +56,8 @@ const KardexOdoo = require('../models/KardexOdoo');
 const ItemOdoo = require('../models/ItemOdoo');
 const ConsumoEstimadoOdoo = require('../models/ConsumoEstimadoOdoo');
 const ConsumoDiarioOdoo = require('../models/ConsumoDiarioOdoo');
+const KardexBajaVenta = require('../models/KardexBajaVenta');
+const { actualizarItemsDesdeOdoo } = require('../utils/itemsDesdeOdoo');
 
 // Almacén Odoo → operación de la app (los que no están aquí usan el mismo código)
 const OPERACION_DE_ALMACEN = { PTAFK: 'PLANTA', GBPTA: 'GBPLANTA', GBGLF: 'GBGOL', GBFDR: 'GBCFR' };
@@ -63,6 +67,8 @@ const TRX_CONSUMO = new Set(['VENTA', 'CONSUMO TRANSFORMACION', 'CONSUMO PRODUCC
 const DIAS_PROMEDIO = 14;          // ventana del consumo diario (antes hoja DosSemanas)
 const SEMANAS_KARDEX = 12;         // semanas de Kardex que se guardan en MongoDB (la anterior se pliega en INICIAL)
 const SEMANAS_ITEMS_RQ = 8;        // RQ Programados recientes que definen los ítems de cada operación
+// Seguimiento de Bajas (KardexBajaVenta): desde esta semana sale de Odoo; las anteriores quedan las del Excel (Spring)
+const SEMANA_BAJAS_ODOO = 202645;
 
 const LIMA_MS = 5 * 3600 * 1000;
 const INICIO_31_10_UTC = '2026-10-31 05:00:00';   // 31/10 00:00 Lima
@@ -258,7 +264,7 @@ async function leerAdicionales(odoo, almacenes, filasKardex, legacy) {
     .filter(r => r.year * 100 + r.week_number >= desde && whCode[r.warehouse_id[0]]);
   const rqPorId = Object.fromEntries(rqs.map(r => [r.id, r]));
   const lineas = rqs.length ? await odoo.searchRead('requirement.weekly.line', [['requirement_id', 'in', rqs.map(r => r.id)],
-    ['product_id', '!=', false]], ['requirement_id', 'product_id', 'target_consumption'], { order: 'id' }) : [];
+    ['product_id', '!=', false]], ['requirement_id', 'product_id', 'target_consumption', 'fci_producer_wh_id'], { order: 'id' }) : [];
 
   // Operaciones sin RQ Programado → productos con movimiento en su almacén
   const opsConRq = new Set(lineas.map(l => {
@@ -289,11 +295,15 @@ async function leerAdicionales(odoo, almacenes, filasKardex, legacy) {
     }
   }
 
-  const fichaItem = (operacion, wh, item, p) => ({
+  // Gestión: PLANTA si en el RQ Programado lo abastece una planta ("Planta que abastece"), si no COMPRAS.
+  const fichaItem = (operacion, wh, item, p, planta) => ({
     operacion, item, nombre: p.name,
     grupoCompra: p.categ_id ? p.categ_id[1].split(' / ').pop() : '',
     uom: p.uom_id ? p.uom_id[1] : '',
     costo: costo[whCompania[wh]][p.id] || 0,
+    productId: p.id,
+    gestion: planta ? 'PLANTA' : 'COMPRAS',
+    plantaAbastece: planta ? planta[1] : '',
   });
   const items = new Map(), estimado = new Map();
   for (const [k, r] of respaldo) if (prod[r.pid]) items.set(k, fichaItem(r.operacion, r.wh, k.split('|')[1], prod[r.pid]));
@@ -303,7 +313,7 @@ async function leerAdicionales(odoo, almacenes, filasKardex, legacy) {
     const wh = whCode[rq.warehouse_id[0]], operacion = OPERACION_DE_ALMACEN[wh] || wh;
     const item = String(p.default_code_legacy).trim();
     const añosem = rq.year * 100 + rq.week_number;
-    items.set(`${operacion}|${item}`, fichaItem(operacion, wh, item, p));
+    items.set(`${operacion}|${item}`, fichaItem(operacion, wh, item, p, l.fci_producer_wh_id));
     const ke = `${operacion}|${añosem}|${item}`;
     const prev = estimado.get(ke);
     if (prev && prev.rqId === rq.id) prev.cantidad += l.target_consumption || 0;   // mismo producto 2 veces en un RQ
@@ -311,6 +321,33 @@ async function leerAdicionales(odoo, almacenes, filasKardex, legacy) {
   }
   return { items: [...items.values()], estimado: [...estimado.values()].map(({ rqId, ...e }) => e), nRq: rqs.length,
            opsSinRq: [...new Set([...respaldo.values()].map(r => r.operacion))].sort() };
+}
+
+/**
+ * Filas de KardexBajaVenta (Seguimiento de Bajas) desde SEMANA_BAJAS_ODOO: BAJA + MERMA y VENTA por
+ * operación × ítem × semana, con el mismo signo del Kardex (salidas en negativo, como el Excel).
+ * KardexBajaVenta.item es numérico: con varios códigos legacy ("9, 12869") vale el primero; los no
+ * numéricos (p.ej. 13-063) no entran.
+ */
+function bajasDesdeKardex(filas) {
+  const m = new Map();
+  let noNumericos = 0;
+  for (const f of filas) {
+    if (f.añosem < SEMANA_BAJAS_ODOO) continue;
+    const esBaja = f.trx === 'BAJA' || f.trx === 'MERMA';
+    if (!esBaja && f.trx !== 'VENTA') continue;
+    const cod = /^(\d+)\s*(,|$)/.exec(f.item);   // "9, 12869" (varios códigos legacy) → 9
+    if (!cod) { noNumericos++; continue; }
+    const k = `${f.operacion}|${cod[1]}|${f.añosem}`;
+    const d = m.get(k) || { operacion: f.operacion, item: Number(cod[1]), añosem: f.añosem,
+      año: Math.floor(f.añosem / 100), semana: f.añosem % 100, bajaCant: 0, bajaImp: 0, ventaCant: 0, ventaImp: 0 };
+    if (esBaja) { d.bajaCant += f.cantidad; d.bajaImp += f.importe; }
+    else { d.ventaCant += f.cantidad; d.ventaImp += f.importe; }
+    m.set(k, d);
+  }
+  const r2 = v => Math.round(v * 100) / 100, r6 = v => Math.round(v * 1e6) / 1e6;
+  const docs = [...m.values()].map(d => ({ ...d, bajaCant: r6(d.bajaCant), ventaCant: r6(d.ventaCant), bajaImp: r2(d.bajaImp), ventaImp: r2(d.ventaImp) }));
+  return { docs, noNumericos };
 }
 
 /** Primera semana de las últimas `n` (la actual incluida), hora de Lima. */
@@ -423,12 +460,23 @@ async function main() {
     adic.items.forEach(i => { porOp[i.operacion] = (porOp[i.operacion] || 0) + 1; });
     const sems = [...new Set(adic.estimado.map(e => e.añosem))].sort();
     console.log(`RQ Programados leídos: ${adic.nRq} | Ítems por operación: ${Object.entries(porOp).sort().map(([k, v]) => `${k}:${v}`).join('  ')}`);
+    const planta = {};
+    adic.items.filter(i => i.gestion === 'PLANTA').forEach(i => { planta[i.operacion] = (planta[i.operacion] || 0) + 1; });
+    console.log(`Gestión PLANTA (abastece una planta en el RQ Programado): ${Object.entries(planta).sort().map(([k, v]) => `${k}:${v}`).join('  ') || 'ninguno'}`);
     console.log(`Consumo estimado: ${adic.estimado.length} filas, semanas ${sems.join(', ')}`);
     if (adic.opsSinRq.length) console.log(`Sin RQ Programado (ítems = productos con movimiento): ${adic.opsSinRq.join(', ')}`);
   } catch (err) {
     // No se borra lo cargado antes: los ítems y el estimado anteriores siguen en MongoDB
     console.error(`AVISO: no se pudieron leer los RQ Programados de Odoo; se mantienen los ítems y el consumo estimado anteriores. ${err.message.slice(0, 300)}`);
   }
+
+  // Seguimiento de Bajas desde Odoo (semanas desde SEMANA_BAJAS_ODOO)
+  const bajas = bajasDesdeKardex(filas);
+  const porSemB = {};
+  bajas.docs.forEach(d => { porSemB[d.añosem] = (porSemB[d.añosem] || 0) + d.bajaImp; });
+  console.log(`\nBajas (KardexBajaVenta) desde ${SEMANA_BAJAS_ODOO}: ${bajas.docs.length} filas; baja S/ por semana: ` +
+    Object.entries(porSemB).sort().map(([k, v]) => `${k}: ${v.toFixed(2)}`).join('  ') +
+    (bajas.noNumericos ? ` (${bajas.noNumericos} filas de códigos no numéricos omitidas)` : ''));
 
   // Solo las últimas SEMANAS_KARDEX semanas; lo anterior se pliega en INICIAL (después de los cuadres de arriba)
   const corte = semanaCorte(SEMANAS_KARDEX);
@@ -443,9 +491,15 @@ async function main() {
   console.log('');
   await reemplazar(KardexOdoo, filasGuardar, ahora);
   await reemplazar(ConsumoDiarioOdoo, diario, ahora);
+  // KardexBajaVenta: se reemplazan solo las semanas de Odoo; las del Excel (anteriores) se conservan
+  await KardexBajaVenta.deleteMany({ añosem: { $gte: SEMANA_BAJAS_ODOO } });
+  for (let i = 0; i < bajas.docs.length; i += 5000) await KardexBajaVenta.insertMany(bajas.docs.slice(i, i + 5000), { ordered: false });
+  console.log(`MongoDB: KardexBajaVenta semanas >= ${SEMANA_BAJAS_ODOO} reemplazadas con ${bajas.docs.length} filas.`);
   if (adic && adic.items.length) {
     await reemplazar(ItemOdoo, adic.items, ahora);
     await reemplazar(ConsumoEstimadoOdoo, adic.estimado, ahora);
+    const it = await actualizarItemsDesdeOdoo();
+    console.log(`MongoDB: Item (maestro de Adicionales) desde Odoo: ${it.total} ítems, ${it.insertados} nuevos, ${it.actualizados} actualizados (el lote no se toca).`);
   }
   await mongoose.disconnect();
 }

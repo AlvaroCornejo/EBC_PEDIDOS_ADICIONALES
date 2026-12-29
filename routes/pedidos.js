@@ -20,6 +20,22 @@ async function getConfig() {
   return cfg;
 }
 
+// ─── Aprobadores de Adicionales ──────────────────────────────────
+// Solo aprueba (y libera a Compras/Planta y a Odoo) quien está en Config "aprobadoresAdicionales"
+// (usernames; por defecto ALVARO) o el rol ADMIN. Los demás aprobadores solo ven los pedidos.
+const User = require('../models/User');
+const aprobadoresDe = cfg => (Array.isArray(cfg.aprobadoresAdicionales) && cfg.aprobadoresAdicionales.length
+  ? cfg.aprobadoresAdicionales : ['ALVARO']).map(u => String(u).trim().toUpperCase());
+const puedeAprobar = (user, cfg) => user.role === 'ADMIN' || aprobadoresDe(cfg).includes(String(user.username || '').toUpperCase());
+async function idsAprobadores(cfg) {
+  const users = await User.find({}, { id: 1, username: 1, _id: 0 }).lean();
+  const lista = aprobadoresDe(cfg);
+  return users.filter(u => lista.includes(String(u.username || '').toUpperCase())).map(u => u.id);
+}
+// Fecha de hoy en Lima (YYYY-MM-DD)
+const hoyLima = () => new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+const esFecha = f => /^\d{4}-\d{2}-\d{2}$/.test(f || '') && !isNaN(new Date(f + 'T12:00:00Z'));
+
 // ─── Helper: auto-aprobación por línea ───────────────────────────
 // Una línea se aprueba sola si se cumple AL MENOS UNA de dos comparaciones, con la misma regla:
 //   sugerido = variación positiva (redondeada hacia arriba al lote de compra, si lo hay)
@@ -61,6 +77,95 @@ function calcEstadoPedido(lineas) {
   return 'APROBADO';
 }
 
+// ─── Liberación: el pedido aprobado pasa a Compras/Planta y queda pendiente de crear su RQ en Odoo ──
+// (lo crea scripts/enviarAdicionalesOdoo.js en CORPSERV, que tiene la clave de Odoo)
+function marcarLiberado(pedido, user) {
+  pedido.liberadoPorId = user.id;
+  pedido.liberadoPorNombre = user.username;
+  pedido.liberadoEn = new Date().toISOString();
+  if (!pedido.odoo || !pedido.odoo.estado) pedido.odoo = { estado: 'PENDIENTE', intentos: 0 };
+}
+
+// ─── Notificaciones de la decisión del aprobador (aprobado / rechazado / revisar) ────
+function notificarDecision(pedido) {
+  const op    = pedido.operacion;
+  const solId = pedido.solicitadoPorId;
+  const lineasAprobadas = pedido.lineas.filter(l => l.estadoLinea === 'APROBADO');
+  const tieneCompras = lineasAprobadas.some(l => (l.gestion || 'COMPRAS') === 'COMPRAS');
+  const tienePlanta  = lineasAprobadas.some(l => l.gestion === 'PLANTA');
+  const nuevoEstado = pedido.estado;
+  const pedidoObj   = pedido.toObject();
+
+  if (nuevoEstado === 'APROBADO') {
+    // Al solicitante
+    sendPush({ userId: solId },
+      { title: '✅ Pedido aprobado', body: `Tu solicitud de ${op} fue aprobada`, url: '/#mis-pedidos' });
+    sendEmail({ userId: solId }, {
+      subject: `✅ Pedido aprobado — ${op}`,
+      body: buildEmailHtml({
+        tipo: 'aprobado', appUrl: APP_URL,
+        titulo: `Tu solicitud de ${op} fue aprobada`,
+        mensaje: `Nos complace informarte que tu pedido adicional para la operación <strong>${op}</strong> ha sido <strong>aprobado</strong>. A continuación el detalle de las líneas aprobadas.`,
+        pedido: pedidoObj, linkUrl: '/#mis-pedidos', linkLabel: 'Ver mis pedidos'
+      })
+    });
+    // A compras
+    if (tieneCompras) {
+      sendPush({ role: 'OPERADOR_ATENCION', operations: op },
+        { title: '🛒 Pedido listo para atender', body: `${op} — tiene ítems de Compras`, url: '/#atender' });
+      sendEmail({ role: 'OPERADOR_ATENCION', operations: op }, {
+        subject: `🛒 Pedido listo para atender — ${op}`,
+        body: buildEmailHtml({
+          tipo: 'atender', appUrl: APP_URL,
+          titulo: `Pedido de ${op} aprobado — requiere atención de Compras`,
+          mensaje: `Se ha aprobado un pedido adicional de la operación <strong>${op}</strong> que contiene ítems gestionados por <strong>Compras</strong>. Por favor procede a atenderlos.`,
+          pedido: pedidoObj, linkUrl: '/#atender', linkLabel: 'Ver pedidos a atender'
+        })
+      });
+    }
+    // A planta
+    if (tienePlanta) {
+      sendPush({ role: 'OPERADOR_PLANTA', operations: op },
+        { title: '🏭 Pedido listo para atender', body: `${op} — tiene ítems de Planta`, url: '/#atender' });
+      sendEmail({ role: 'OPERADOR_PLANTA', operations: op }, {
+        subject: `🏭 Pedido listo para atender — ${op}`,
+        body: buildEmailHtml({
+          tipo: 'planta', appUrl: APP_URL,
+          titulo: `Pedido de ${op} aprobado — requiere atención de Planta`,
+          mensaje: `Se ha aprobado un pedido adicional de la operación <strong>${op}</strong> que contiene ítems gestionados por <strong>Planta</strong>. Por favor procede a atenderlos.`,
+          pedido: pedidoObj, linkUrl: '/#atender', linkLabel: 'Ver pedidos a atender'
+        })
+      });
+    }
+
+  } else if (nuevoEstado === 'RECHAZADO') {
+    sendPush({ userId: solId },
+      { title: '❌ Pedido rechazado', body: `Tu solicitud de ${op} fue rechazada`, url: '/#mis-pedidos' });
+    sendEmail({ userId: solId }, {
+      subject: `❌ Pedido rechazado — ${op}`,
+      body: buildEmailHtml({
+        tipo: 'rechazado', appUrl: APP_URL,
+        titulo: `Tu solicitud de ${op} fue rechazada`,
+        mensaje: `Lamentablemente tu pedido adicional para la operación <strong>${op}</strong> ha sido <strong>rechazado</strong>. Revisa los comentarios del aprobador para más detalle.`,
+        pedido: pedidoObj, linkUrl: '/#mis-pedidos', linkLabel: 'Ver mis pedidos'
+      })
+    });
+
+  } else if (nuevoEstado === 'REVISAR') {
+    sendPush({ userId: solId },
+      { title: '🔄 Pedido a revisar', body: `Tu solicitud de ${op} necesita ajustes`, url: '/#solicitar' });
+    sendEmail({ userId: solId }, {
+      subject: `🔄 Pedido a revisar — ${op}`,
+      body: buildEmailHtml({
+        tipo: 'revisar', appUrl: APP_URL,
+        titulo: `Tu solicitud de ${op} necesita ajustes`,
+        mensaje: `Tu pedido adicional para la operación <strong>${op}</strong> ha sido enviado a <strong>revisión</strong>. Por favor revisa los comentarios del aprobador, realiza los ajustes necesarios y re-envía.`,
+        pedido: pedidoObj, linkUrl: '/#solicitar', linkLabel: 'Ir a mis solicitudes'
+      })
+    });
+  }
+}
+
 // GET /api/pedidos?vista=aprobar|atender|admin
 router.get('/', async (req, res) => {
   try {
@@ -92,8 +197,11 @@ router.post('/', async (req, res) => {
   try {
     const { role } = req.user;
     if (!['ADMIN', 'OPERADOR_SOLICITUD'].includes(role)) return res.status(403).json({ error: 'No autorizado' });
-    const { operacion, fechaPedido, lineas } = req.body;
+    const { operacion, fechaPedido, fechaRequerida, lineas } = req.body;
     if (!operacion || !fechaPedido || !lineas?.length) return res.status(400).json({ error: 'Datos incompletos' });
+    // Fecha requerida: el día en que el local necesita lo pedido (define el día y la semana del RQ en Odoo)
+    if (!esFecha(fechaRequerida)) return res.status(400).json({ error: 'Indica la fecha requerida' });
+    if (fechaRequerida < hoyLima()) return res.status(400).json({ error: 'La fecha requerida no puede ser pasada' });
 
     const cfg = await getConfig();
     const lineasMapped = lineas.map(l => ({
@@ -106,20 +214,20 @@ router.post('/', async (req, res) => {
       loteCompra:          l.loteCompra || 0
     }));
 
-    // Aplicar auto-aprobación (#6)
+    // Auto-aprobación (#6): solo pre-aprueba las líneas. El pedido queda SOLICITADO hasta que el
+    // aprobador lo apruebe y libere (recién ahí pasa a Compras/Planta y se crea el RQ en Odoo).
     aplicarAutoAprobacion(lineasMapped, cfg.maxVariacion);
-
-    const todosAprobados = lineasMapped.every(l => l.estadoLinea === 'APROBADO');
 
     const pedido = new Pedido({
       id: uuidv4(),
       operacion,
       fechaPedido,
-      estado:               todosAprobados ? 'APROBADO' : 'SOLICITADO',
+      fechaRequerida,
+      estado:               'SOLICITADO',
       solicitadoPorId:      req.user.id,
       solicitadoPorNombre:  req.user.username,
-      aprobadoPorId:        todosAprobados ? req.user.id : null,
-      aprobadoPorNombre:    todosAprobados ? 'Auto-aprobado' : null,
+      aprobadoPorId:        null,
+      aprobadoPorNombre:    null,
       atendidoPorId:        null,
       atendidoPorNombre:    null,
       createdAt:            new Date().toISOString(),
@@ -130,13 +238,15 @@ router.post('/', async (req, res) => {
     await pedido.save();
     res.json(pedido.toObject());
 
-    // Notificar aprobadores si el pedido no fue auto-aprobado totalmente
-    if (pedido.estado === 'SOLICITADO') {
-      const pushBody = `${operacion} — ${req.user.username} (${lineasMapped.length} línea${lineasMapped.length !== 1 ? 's' : ''})`;
-      sendPush(
-        { role: 'OPERADOR_APROBACION', operations: operacion },
-        { title: '📝 Nueva solicitud pendiente', body: pushBody, url: '/#aprobar' }
-      );
+    // Notificar a los aprobadores de Adicionales (Config aprobadoresAdicionales) y al ADMIN
+    {
+      const nAuto = lineasMapped.filter(l => l.autoAprobado).length;
+      const pushBody = `${operacion} — ${req.user.username} (${lineasMapped.length} línea${lineasMapped.length !== 1 ? 's' : ''}` +
+        `${nAuto ? `, ${nAuto} auto-aprobada${nAuto !== 1 ? 's' : ''}` : ''})`;
+      const aprobadores = await idsAprobadores(cfg).catch(() => []);   // la respuesta ya se envió
+      for (const uid of aprobadores) {
+        sendPush({ userId: uid }, { title: '📝 Nueva solicitud pendiente', body: pushBody, url: '/#aprobar' });
+      }
       sendPush(
         { role: 'ADMIN' },
         { title: '📝 Nueva solicitud pendiente', body: `${operacion} — ${req.user.username}`, url: '/#aprobar' }
@@ -148,10 +258,9 @@ router.post('/', async (req, res) => {
         pedido: pedido.toObject(),
         linkUrl: '/#aprobar', linkLabel: 'Ver solicitudes pendientes'
       });
-      sendEmail(
-        { role: 'OPERADOR_APROBACION', operations: operacion },
-        { subject: `📝 Nueva solicitud pendiente — ${operacion}`, body: emailNueva }
-      );
+      for (const uid of aprobadores) {
+        sendEmail({ userId: uid }, { subject: `📝 Nueva solicitud pendiente — ${operacion}`, body: emailNueva });
+      }
       sendEmail(
         { role: 'ADMIN' },
         { subject: `📝 Nueva solicitud pendiente — ${operacion}`, body: emailNueva }
@@ -168,7 +277,7 @@ router.put('/:id', async (req, res) => {
 
     const { role } = req.user;
     const { lineas, resubmit } = req.body;
-    let aprobadoSinLineas = false;
+    let decidio = false;   // el aprobador guardó una decisión → notificar
 
     if (role === 'OPERADOR_SOLICITUD' || (role === 'ADMIN' && req.body.accion === 'editar')) {
       if (role === 'OPERADOR_SOLICITUD' && pedido.solicitadoPorId !== req.user.id) {
@@ -176,6 +285,11 @@ router.put('/:id', async (req, res) => {
       }
       if (!['SOLICITADO', 'REVISAR'].includes(pedido.estado)) {
         return res.status(403).json({ error: 'No se puede editar en este estado' });
+      }
+      if (req.body.fechaRequerida !== undefined) {
+        if (!esFecha(req.body.fechaRequerida)) return res.status(400).json({ error: 'Fecha requerida inválida' });
+        if (req.body.fechaRequerida < hoyLima()) return res.status(400).json({ error: 'La fecha requerida no puede ser pasada' });
+        pedido.fechaRequerida = req.body.fechaRequerida;
       }
       if (lineas) {
         if (pedido.estado === 'REVISAR') {
@@ -222,22 +336,20 @@ router.put('/:id', async (req, res) => {
         // Re-aplicar auto-aprobación a líneas PENDIENTE/REVISAR
         const lineasParaAprobar = pedido.lineas.filter(l => !['APROBADO', 'RECHAZADO'].includes(l.estadoLinea));
         aplicarAutoAprobacion(lineasParaAprobar, cfg.maxVariacion);
+        // Aunque todas queden auto-aprobadas, vuelve a la bandeja del aprobador para liberarlo
         pedido.estado = 'SOLICITADO';
-        const todosAprobados = pedido.lineas.every(l => l.estadoLinea === 'APROBADO');
-        if (todosAprobados) {
-          pedido.estado = 'APROBADO';
-          pedido.aprobadoPorId = req.user.id;
-          pedido.aprobadoPorNombre = 'Auto-aprobado';
-        }
       }
 
     } else if (role === 'OPERADOR_APROBACION' || role === 'ADMIN') {
+      const cfg = await getConfig();
+      if (!puedeAprobar(req.user, cfg)) return res.status(403).json({ error: 'Solo el aprobador de Adicionales puede aprobar y liberar pedidos' });
+      if (!['SOLICITADO', 'REVISAR'].includes(pedido.estado)) return res.status(400).json({ error: `El pedido ya está ${pedido.estado}` });
       // Un pedido cuyas líneas ya están todas auto-aprobadas (o decididas) no trae nada que
-      // elegir en pantalla: se guarda igual, solo para cerrar el pedido.
+      // elegir en pantalla: se guarda igual, solo para liberarlo.
       const lineasEnviadas = lineas || [];
       const pendientesDeDecision = pedido.lineas.filter(l => !l.autoAprobado && (l.estadoLinea || 'PENDIENTE') === 'PENDIENTE');
       if (!lineasEnviadas.length && pendientesDeDecision.length) return res.status(400).json({ error: 'Se requieren las líneas con estados' });
-      aprobadoSinLineas = !lineasEnviadas.length;
+      decidio = true;
       const invalid = lineasEnviadas.some(l => !['APROBADO', 'RECHAZADO', 'REVISAR'].includes(l.estadoLinea));
       if (invalid) return res.status(400).json({ error: 'Todas las líneas deben tener un estado asignado' });
 
@@ -253,6 +365,7 @@ router.put('/:id', async (req, res) => {
       pedido.estado = calcEstadoPedido(pedido.lineas);
       pedido.aprobadoPorId = req.user.id;
       pedido.aprobadoPorNombre = req.user.username;
+      if (pedido.estado === 'APROBADO') marcarLiberado(pedido, req.user);
 
     } else if (role === 'OPERADOR_ATENCION' || role === 'OPERADOR_PLANTA') {
       if (pedido.estado !== 'APROBADO') return res.status(403).json({ error: 'Solo se atienden pedidos aprobados' });
@@ -289,87 +402,13 @@ router.put('/:id', async (req, res) => {
     // ── Push notifications post-guardado ──────────────────────────
     const op    = pedido.operacion;
     const solId = pedido.solicitadoPorId;
-    const lineasAprobadas = pedido.lineas.filter(l => l.estadoLinea === 'APROBADO');
-    const tieneCompras = lineasAprobadas.some(l => (l.gestion || 'COMPRAS') === 'COMPRAS');
-    const tienePlanta  = lineasAprobadas.some(l => l.gestion === 'PLANTA');
 
     // 1. Solicitante crea pedido → notificar aprobadores (en POST, ver abajo)
     // 2. Aprobador actúa → notificar solicitante + compras/planta según gestión
-    if (role === 'OPERADOR_APROBACION' || (role === 'ADMIN' && (req.body.lineas?.[0]?.estadoLinea || aprobadoSinLineas))) {
-      const nuevoEstado = pedido.estado;
-      const pedidoObj   = pedido.toObject();
-
-      if (nuevoEstado === 'APROBADO') {
-        // Al solicitante
-        sendPush({ userId: solId },
-          { title: '✅ Pedido aprobado', body: `Tu solicitud de ${op} fue aprobada`, url: '/#mis-pedidos' });
-        sendEmail({ userId: solId }, {
-          subject: `✅ Pedido aprobado — ${op}`,
-          body: buildEmailHtml({
-            tipo: 'aprobado', appUrl: APP_URL,
-            titulo: `Tu solicitud de ${op} fue aprobada`,
-            mensaje: `Nos complace informarte que tu pedido adicional para la operación <strong>${op}</strong> ha sido <strong>aprobado</strong>. A continuación el detalle de las líneas aprobadas.`,
-            pedido: pedidoObj, linkUrl: '/#mis-pedidos', linkLabel: 'Ver mis pedidos'
-          })
-        });
-        // A compras
-        if (tieneCompras) {
-          sendPush({ role: 'OPERADOR_ATENCION', operations: op },
-            { title: '🛒 Pedido listo para atender', body: `${op} — tiene ítems de Compras`, url: '/#atender' });
-          sendEmail({ role: 'OPERADOR_ATENCION', operations: op }, {
-            subject: `🛒 Pedido listo para atender — ${op}`,
-            body: buildEmailHtml({
-              tipo: 'atender', appUrl: APP_URL,
-              titulo: `Pedido de ${op} aprobado — requiere atención de Compras`,
-              mensaje: `Se ha aprobado un pedido adicional de la operación <strong>${op}</strong> que contiene ítems gestionados por <strong>Compras</strong>. Por favor procede a atenderlos.`,
-              pedido: pedidoObj, linkUrl: '/#atender', linkLabel: 'Ver pedidos a atender'
-            })
-          });
-        }
-        // A planta
-        if (tienePlanta) {
-          sendPush({ role: 'OPERADOR_PLANTA', operations: op },
-            { title: '🏭 Pedido listo para atender', body: `${op} — tiene ítems de Planta`, url: '/#atender' });
-          sendEmail({ role: 'OPERADOR_PLANTA', operations: op }, {
-            subject: `🏭 Pedido listo para atender — ${op}`,
-            body: buildEmailHtml({
-              tipo: 'planta', appUrl: APP_URL,
-              titulo: `Pedido de ${op} aprobado — requiere atención de Planta`,
-              mensaje: `Se ha aprobado un pedido adicional de la operación <strong>${op}</strong> que contiene ítems gestionados por <strong>Planta</strong>. Por favor procede a atenderlos.`,
-              pedido: pedidoObj, linkUrl: '/#atender', linkLabel: 'Ver pedidos a atender'
-            })
-          });
-        }
-
-      } else if (nuevoEstado === 'RECHAZADO') {
-        sendPush({ userId: solId },
-          { title: '❌ Pedido rechazado', body: `Tu solicitud de ${op} fue rechazada`, url: '/#mis-pedidos' });
-        sendEmail({ userId: solId }, {
-          subject: `❌ Pedido rechazado — ${op}`,
-          body: buildEmailHtml({
-            tipo: 'rechazado', appUrl: APP_URL,
-            titulo: `Tu solicitud de ${op} fue rechazada`,
-            mensaje: `Lamentablemente tu pedido adicional para la operación <strong>${op}</strong> ha sido <strong>rechazado</strong>. Revisa los comentarios del aprobador para más detalle.`,
-            pedido: pedidoObj, linkUrl: '/#mis-pedidos', linkLabel: 'Ver mis pedidos'
-          })
-        });
-
-      } else if (nuevoEstado === 'REVISAR') {
-        sendPush({ userId: solId },
-          { title: '🔄 Pedido a revisar', body: `Tu solicitud de ${op} necesita ajustes`, url: '/#solicitar' });
-        sendEmail({ userId: solId }, {
-          subject: `🔄 Pedido a revisar — ${op}`,
-          body: buildEmailHtml({
-            tipo: 'revisar', appUrl: APP_URL,
-            titulo: `Tu solicitud de ${op} necesita ajustes`,
-            mensaje: `Tu pedido adicional para la operación <strong>${op}</strong> ha sido enviado a <strong>revisión</strong>. Por favor revisa los comentarios del aprobador, realiza los ajustes necesarios y re-envía.`,
-            pedido: pedidoObj, linkUrl: '/#solicitar', linkLabel: 'Ir a mis solicitudes'
-          })
-        });
-      }
+    if (decidio) notificarDecision(pedido);
 
     // 3. Compras/Planta atiende → notificar al solicitante
-    } else if (role === 'OPERADOR_ATENCION' || role === 'OPERADOR_PLANTA') {
+    if (role === 'OPERADOR_ATENCION' || role === 'OPERADOR_PLANTA') {
       if (pedido.estado === 'ATENDIDO') {
         const pedidoObj = pedido.toObject();
         sendPush({ userId: solId },
@@ -386,6 +425,55 @@ router.put('/:id', async (req, res) => {
       }
     }
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/pedidos/liberar { ids: [...] } — aprueba y libera de un clic los pedidos SOLICITADO cuyas
+// líneas ya están todas decididas (auto-aprobadas). Los que tienen líneas por decidir se omiten.
+router.post('/liberar', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    if (!puedeAprobar(req.user, cfg)) return res.status(403).json({ error: 'Solo el aprobador de Adicionales puede liberar pedidos' });
+    const ids = Array.isArray(req.body.ids) ? req.body.ids : [];
+    if (!ids.length) return res.status(400).json({ error: 'Selecciona al menos un pedido' });
+    const liberados = [], omitidos = [];
+    for (const p of await Pedido.find({ id: { $in: ids } })) {
+      const pendientes = p.lineas.filter(l => !['APROBADO', 'RECHAZADO'].includes(l.estadoLinea || 'PENDIENTE'));
+      if (p.estado !== 'SOLICITADO' || pendientes.length) {
+        omitidos.push({ id: p.id, operacion: p.operacion, motivo: p.estado !== 'SOLICITADO' ? `está ${p.estado}` : `${pendientes.length} línea(s) por decidir` });
+        continue;
+      }
+      p.estado = calcEstadoPedido(p.lineas);
+      p.aprobadoPorId = req.user.id;
+      p.aprobadoPorNombre = req.user.username;
+      if (p.estado === 'APROBADO') marcarLiberado(p, req.user);
+      p.updatedAt = new Date().toISOString();
+      await p.save();
+      liberados.push(p.id);
+      notificarDecision(p);
+    }
+    res.json({ liberados: liberados.length, omitidos });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/pedidos/:id/odoo-reintentar — vuelve a poner en cola un envío a Odoo que falló
+router.post('/:id/odoo-reintentar', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    if (!puedeAprobar(req.user, cfg)) return res.status(403).json({ error: 'No autorizado' });
+    const p = await Pedido.findOne({ id: req.params.id });
+    if (!p) return res.status(404).json({ error: 'Pedido no encontrado' });
+    if (p.odoo?.estado !== 'ERROR') return res.status(400).json({ error: 'El envío a Odoo no está en error' });
+    p.odoo.estado = 'PENDIENTE';
+    p.odoo.error = '';
+    await p.save();
+    res.json(p.toObject());
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/pedidos/permisos — si el usuario puede aprobar/liberar (para la pantalla Aprobar)
+router.get('/permisos', async (req, res) => {
+  try { res.json({ puedeAprobar: puedeAprobar(req.user, await getConfig()) }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // POST /api/pedidos/export — descarga Excel con pedidos seleccionados
