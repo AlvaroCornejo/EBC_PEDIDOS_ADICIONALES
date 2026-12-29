@@ -17,9 +17,9 @@
  *   Scrap ("Merma …" → MERMA) ................................................. BAJA / MERMA
  *   Otros ajustes de inventario (conteos, regularizaciones) ................... SOBRANTE / FALTANTE
  *
- * Conteo semanal: los SOBRANTE / FALTANTE registrados de lunes a viernes (hora de Lima) son el ajuste
+ * Conteo semanal: los SOBRANTE / FALTANTE registrados de lunes a jueves (hora de Lima) son el ajuste
  * del conteo de la semana que acaba de terminar, así que cuentan en la semana ANTERIOR; los de
- * sábado y domingo se quedan en su propia semana.
+ * viernes, sábado y domingo se quedan en su propia semana.
  *
  * Historia: solo se guardan las últimas SEMANAS_KARDEX (12) semanas. Lo anterior se pliega en una
  * fila INICIAL por operación × ítem en la primera semana guardada (el saldo corrido no cambia).
@@ -85,10 +85,10 @@ function esApertura(ref) {
 
 const fechaLima = fechaUtc => new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - LIMA_MS).toISOString().slice(0, 10);
 
-/** Lunes a viernes (hora de Lima) de una fecha UTC 'YYYY-MM-DD HH:MM:SS'. */
-function esLunesAViernesLima(fechaUtc) {
+/** Lunes a jueves (hora de Lima) de una fecha UTC 'YYYY-MM-DD HH:MM:SS'. */
+function esLunesAJuevesLima(fechaUtc) {
   const dow = new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - LIMA_MS).getUTCDay();
-  return dow >= 1 && dow <= 5;
+  return dow >= 1 && dow <= 4;
 }
 const restar7Dias = fechaUtc => new Date(new Date(fechaUtc.replace(' ', 'T') + 'Z').getTime() - 7 * 86400000).toISOString().slice(0, 19).replace('T', ' ');
 
@@ -213,8 +213,8 @@ async function leerOdoo(odoo) {
     for (const [wh, entra, otra] of [[whSrc, false, dst], [whDst, true, src]]) {
       if (!wh) continue;
       const trx = clasificar({ otra, entra, wh, ref: l.reference, tipoOp, socioGrupo: socio });
-      // Ajuste del conteo semanal registrado de lunes a viernes → semana anterior
-      const añosem = (trx === 'SOBRANTE' || trx === 'FALTANTE') && esLunesAViernesLima(fecha) ? añoSemLima(restar7Dias(fecha)) : añosemMov;
+      // Ajuste del conteo semanal registrado de lunes a jueves → semana anterior
+      const añosem = (trx === 'SOBRANTE' || trx === 'FALTANTE') && esLunesAJuevesLima(fecha) ? añoSemLima(restar7Dias(fecha)) : añosemMov;
       const operacion = OPERACION_DE_ALMACEN[wh] || wh;
       const signo = entra ? 1 : -1;
       const k = `${operacion}|${item}|${añosem}|${trx}`;
