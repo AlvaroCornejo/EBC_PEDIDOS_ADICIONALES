@@ -17,6 +17,7 @@ const authMiddleware = require('../middleware/auth');
 const Item = require('../models/Item');
 const KardexOdoo = require('../models/KardexOdoo');
 const ItemOdoo = require('../models/ItemOdoo');
+const ItemMaestro = require('../models/ItemMaestro');
 const ConsumoEstimadoOdoo = require('../models/ConsumoEstimadoOdoo');
 const ConsumoDiarioOdoo = require('../models/ConsumoDiarioOdoo');
 
@@ -232,6 +233,19 @@ function calcularItemData(ctx, itemKey, dbItem) {
 }
 
 /** GET /api/datos/items?operacion=AASI — ítems de la operación desde Odoo (RQ Programados recientes) */
+/** Ítems del kardex que no están en `yaListados`; nombre de Odoo (otra operación) o del maestro. */
+async function itemsSoloKardex(operacion, yaListados) {
+  const faltan = (await KardexOdoo.distinct('item', { operacion, añosem: { $gte: SEMANA_INICIO_ODOO } }))
+    .filter(i => !yaListados.has(i));
+  if (!faltan.length) return [];
+  const [maestro, odoo] = await Promise.all([
+    ItemMaestro.find({ item: { $in: faltan } }, { item: 1, nombre: 1, _id: 0 }).lean(),
+    ItemOdoo.find({ item: { $in: faltan } }, { item: 1, nombre: 1, _id: 0 }).lean(),
+  ]);
+  const nombre = Object.fromEntries([...maestro, ...odoo].map(i => [i.item, i.nombre]));
+  return faltan.map(item => ({ item, nombre: nombre[item] || item }));
+}
+
 router.get('/items', async (req, res) => {
   try {
     const { operacion } = req.query;
@@ -243,6 +257,8 @@ router.get('/items', async (req, res) => {
       Item.find({ operacion }, { item: 1, gestion: 1, _id: 0 }).lean(),
     ]);
     const gestion = Object.fromEntries(dbItems.map(i => [i.item, i.gestion]));
+    // Kardex: además, los ítems con movimientos en la operación aunque no estén en el RQ Programado.
+    if (req.query.kardex) items.push(...await itemsSoloKardex(operacion, new Set(items.map(i => i.item))));
     res.json(items.map(it => ({
       item: it.item, nombre: it.nombre, grupoCompra: it.grupoCompra,
       gestion: gestion[it.item] || 'COMPRAS', costoUnitario: it.costo || 0,

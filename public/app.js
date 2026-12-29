@@ -1457,7 +1457,7 @@ async function viewKardex(container) {
   const ctrl = kxWireControles('kxv', () => { if (itemActual) selectKardexItem(itemActual.itemCode, itemActual.itemNombre); });
 
   async function loadItems() {
-    try { allItems = await GET(`/datos/items?operacion=${activeOp}`); } catch { allItems = []; }
+    try { allItems = await GET(`/datos/items?operacion=${activeOp}&kardex=1`); } catch { allItems = []; }
   }
 
   function renderKardexTable(data, item, nombre) {
