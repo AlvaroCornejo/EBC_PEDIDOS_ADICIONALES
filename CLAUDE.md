@@ -2059,4 +2059,6 @@ RQ = explosión × 1.2 − saldo + ajuste, mínimo 0; reparto MAR–DOM a mano, 
 Cabecera: venta neta estimada = venta bruta del paso 1 / (1 + IGV+recargo%, 20.5 por defecto, editable) y % RQ / venta neta.
 En `syncFciOdoo` solo son códigos numéricos los "8" o "8, 3858": un servicio "13-063" no es el ítem 13.
 
+**Real vs Pronóstico (Consulta de Ventas)**: desde la semana 202645 (`VentaPronostico.PRIMER_PERIODO_FCI`) el pronóstico es la venta estimada bruta del FCI de Odoo: `scripts/syncPronosticoFci.js` (`sync-pronostico-fci.bat`, paso 28 de sync-master, solo lectura) carga en `VentaPronostico` (`fuente: 'FCI'`) la "Venta estimada (S/)" por canal de la Estimación de clientes (`ersac_fci.customers_estimate`) que usa la Estimación de ventas validada (si no hay, la validada con venta > 0 más reciente); LLEVAR = PARA LLEVAR. Las semanas anteriores siguen del Excel (`importVentas.js`, que ya no toca `fuente: 'FCI'`). El FCI no proyecta COMERCIAL (AASI).
+
 **Conciliación**: desde dic-2026 `importConciliacion.js` ya no carga `CobranzaErp` ni `TcMovimiento` (colecciones vacías, por espacio).

@@ -69,9 +69,10 @@ async function importarPronostico() {
         pax: num(v[COL.pax]), ticket: num(v[COL.ticket]), venta: num(v[COL.venta]),
       });
     });
-    const docs = [...porClave.values()];
+    // Desde PRIMER_PERIODO_FCI el pronóstico es el del FCI de Odoo (syncPronosticoFci.js): no se toca.
+    const docs = [...porClave.values()].filter(d => d.periodo < VentaPronostico.PRIMER_PERIODO_FCI);
     if (!docs.length) throw new Error('"PRONOSTICO" no trae filas válidas');
-    await VentaPronostico.deleteMany({});
+    await VentaPronostico.deleteMany({ fuente: { $ne: 'FCI' } });
     await VentaPronostico.insertMany(docs, { ordered: false });
     console.log(`Pronóstico: ${docs.length} filas cargadas.\n`);
   } catch (e) {

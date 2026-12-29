@@ -13325,7 +13325,7 @@ async function viewVentas(container) {
             <input type="number" id="vt-nsemanas" class="form-control" value="${nSemanas}" min="1" max="52" style="width:90px">
           </div>
           <button class="btn btn-primary btn-sm" id="vt-cargar">🔍 Cargar</button>
-          <button class="btn btn-outline btn-sm" id="vt-pronostico" title="Compara la venta real de la semana de la fecha elegida con el pronóstico">🎯 Real vs Pronóstico</button>
+          <button class="btn btn-outline btn-sm" id="vt-pronostico" title="Compara la venta real de la semana de la fecha elegida con el pronóstico (venta estimada bruta del FCI de Odoo; antes de la W45-2026, el Excel de pronóstico)">🎯 Real vs Pronóstico</button>
         </div>
       </div>
       <div id="vt-content"></div>
@@ -13356,7 +13356,7 @@ async function viewVentas(container) {
   document.getElementById('vt-cargar').addEventListener('click', cargarTodo);
   document.getElementById('vt-pronostico').addEventListener('click', showPronostico);
 
-  // Venta real vs. pronóstico semanal (EBC PRONOSTICO VENTAS.xlsx), de la semana que contiene la fecha elegida.
+  // Venta real vs. pronóstico semanal (desde 202645 la venta estimada del FCI de Odoo; antes EBC PRONOSTICO VENTAS.xlsx), de la semana que contiene la fecha elegida.
   async function showPronostico() {
     if (!operacionesSel.size) return toast('Selecciona al menos una operación', 'error');
     const ops = [...operacionesSel].join(', ');
@@ -13382,8 +13382,8 @@ async function viewVentas(container) {
 
     const vistaSumarizada = () => `
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">
-        Semana ${esc(lblSem(sem))}${enCurso ? ' — en curso: el real es a la fecha, no la semana completa' : ''}. El real excluye OTROS y cortesías.
-        ${sem.hayPronostico ? '' : '<b style="color:#b45309">No hay pronóstico cargado para esta semana.</b>'}
+        Semana ${esc(lblSem(sem))}${enCurso ? ' — en curso: el real es a la fecha, no la semana completa' : ''}. El real excluye OTROS y cortesías. Pronóstico: ${sem.periodo >= 202645 ? 'venta estimada (bruta) del FCI de Odoo' : 'Excel de pronóstico'}.
+        ${sem.hayPronostico ? '' : `<b style="color:#b45309">${sem.periodo >= 202645 ? 'No hay Estimación de clientes validada en el FCI para esta semana.' : 'No hay pronóstico cargado para esta semana.'}</b>`}
       </div>
       <div class="table-wrap"><table class="data-table" style="font-size:12px">
         <thead><tr><th>Canal</th>${th}</tr></thead>

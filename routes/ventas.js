@@ -274,8 +274,9 @@ router.get('/semanas', async (req, res) => {
 });
 
 // ── GET /pronostico?operacion=&fecha=&semanas= — venta real vs. pronóstico semanal ──
-// El pronóstico usa canales LOCAL / TO GO; en la venta real son EN EL LOCAL / PARA LLEVAR.
-const CANAL_PRONOSTICO = { 'LOCAL': 'EN EL LOCAL', 'TO GO': 'PARA LLEVAR' };
+// Pronóstico: hasta 202644 el Excel (canales LOCAL / TO GO = EN EL LOCAL / PARA LLEVAR de la venta real);
+// desde 202645 la venta estimada bruta del FCI de Odoo (scripts/syncPronosticoFci.js, ya con los canales de la app).
+const CANAL_PRONOSTICO = { 'LOCAL': 'EN EL LOCAL', 'TO GO': 'PARA LLEVAR', 'LLEVAR': 'PARA LLEVAR' };
 const canalPron = c => CANAL_PRONOSTICO[c] || c;
 // AAAASS (semana ISO) del lunes dado: el año y la semana los define el jueves de esa semana.
 function periodoDeLunes(lunes) {
