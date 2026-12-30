@@ -36,10 +36,11 @@ function today() {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
-// Mañana (fecha requerida por defecto de un pedido adicional)
-function manana() {
-  const d = new Date(); d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// 'YYYY-MM-DD' → 'sábado 02/01/2027' ('' si no es una fecha)
+function fechaConDia(f) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f || '')) return '';
+  const dia = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][new Date(f + 'T12:00:00').getDay()];
+  return `${dia} ${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
 }
 
 // ─── API helpers ─────────────────────────────────────────────────
@@ -401,12 +402,12 @@ async function viewSolicitar(container, params = {}) {
       id: pedidoData.id,
       operacion: pedidoData.operacion,
       fecha: fmtDate(pedidoData.fechaPedido),
-      fechaRequerida: pedidoData.fechaRequerida || manana(),
+      fechaRequerida: pedidoData.fechaRequerida || '',
       lineas: pedidoData.lineas.map(l => ({ ...l })),
       editMode: hasLocked ? 'edit-revisar' : 'edit'
     };
   } else if (!editId) {
-    S.form = { id: null, operacion: S.user.operations?.[0] || (S.user.role === ROLES.ADMIN ? ALL_OPS[0] : '') || '', fecha: today(), fechaRequerida: manana(), lineas: [], editMode: 'edit' };
+    S.form = { id: null, operacion: S.user.operations?.[0] || (S.user.role === ROLES.ADMIN ? ALL_OPS[0] : '') || '', fecha: today(), fechaRequerida: '', lineas: [], editMode: 'edit' };
   }
 
   // Load items for current operation
@@ -441,7 +442,8 @@ async function viewSolicitar(container, params = {}) {
             </div>
             <div class="form-group" style="margin:0" title="Día en que el local necesita lo pedido: define el día y la semana del RQ Adicional en Odoo">
               <label>Fecha Requerida</label>
-              <input type="date" id="f-fecha-req" class="tbl-input" value="${S.form.fechaRequerida || manana()}" min="${today()}">
+              <input type="date" id="f-fecha-req" class="tbl-input" value="${S.form.fechaRequerida || ''}" min="${today()}">
+              <div id="f-fecha-req-dia" style="font-size:12px;font-weight:600;margin-top:2px">${fechaConDia(S.form.fechaRequerida) || 'Elija el día'}</div>
             </div>
             <div class="total-pedido ml-auto">
               <div class="total-label">Total Pedido</div>
@@ -933,6 +935,7 @@ function setupSolicitarEvents(container) {
   });
   document.getElementById('f-fecha-req').addEventListener('change', e => {
     S.form.fechaRequerida = e.target.value;
+    document.getElementById('f-fecha-req-dia').textContent = fechaConDia(e.target.value) || 'Elija el día';
   });
 
   // Add line
@@ -1740,7 +1743,8 @@ async function viewAprobar(container) {
   document.getElementById('btn-liberar-apr').addEventListener('click', async () => {
     const ids = [...selLiberar];
     if (!ids.length) return;
-    if (!confirm(`¿Aprobar y liberar ${ids.length} pedido${ids.length !== 1 ? 's' : ''}? Pasan a Compras/Planta y se crea su RQ Adicional en Odoo.`)) return;
+    const detalle = pedidos.filter(p => selLiberar.has(p.id)).map(p => `• ${p.operacion}: ${fechaConDia(p.fechaRequerida) || 'sin fecha requerida'}`).join('\n');
+    if (!confirm(`¿Aprobar y liberar ${ids.length} pedido${ids.length !== 1 ? 's' : ''}?\n\n${detalle}\n\nPasan a Compras/Planta y se crea su RQ Adicional en Odoo.`)) return;
     const b = document.getElementById('btn-liberar-apr');
     b.disabled = true; b.textContent = '⏳';
     try {
@@ -1917,6 +1921,15 @@ function renderLineasReadOnly(lineas, operacion = '') {
     </table></div>`;
 }
 
+// Fecha requerida en la tarjeta por aprobar: el aprobador la ve con su día y puede cambiarla
+const textoFechaAprobar = f => !f ? '⚠ Sin fecha: elíjala' : (f < today() ? `⚠ ${fechaConDia(f)} ya pasó` : fechaConDia(f));
+const fechaAprobarHtml = p => `
+  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;margin-bottom:8px;background:#eff6ff;border-radius:8px">
+    <span style="font-size:13px">🎯 Fecha requerida (día del RQ en Odoo)</span>
+    <input type="date" class="tbl-input apr-fecha-req" data-id="${p.id}" value="${esc(p.fechaRequerida || '')}" min="${today()}" style="width:auto">
+    <strong style="font-size:17px">${textoFechaAprobar(p.fechaRequerida || '')}</strong>
+  </div>`;
+
 function renderPedidosAprobar(container, pedidos) {
   if (!pedidos.length) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">✅</div><p>No hay pedidos pendientes de aprobación</p></div>`;
@@ -1934,6 +1947,7 @@ function renderPedidosAprobar(container, pedidos) {
         <span style="color:var(--text-muted);font-size:12px">▼</span>
       </div>
       <div class="pedido-card-body open">
+        ${S.puedeAprobarAdic ? fechaAprobarHtml(p) : ''}
         <div class="table-wrap">
           <table class="tbl-div">
             ${renderTableHeader('approve')}
@@ -1977,6 +1991,14 @@ function renderPedidosAprobar(container, pedidos) {
     });
   });
 
+  container.querySelectorAll('.apr-fecha-req').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const p = pedidos.find(x => x.id === inp.dataset.id);
+      if (p) p.fechaRequerida = inp.value;
+      inp.nextElementSibling.textContent = textoFechaAprobar(inp.value);
+    });
+  });
+
   container.querySelectorAll('.apr-save-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.id;
@@ -1988,9 +2010,12 @@ function renderPedidosAprobar(container, pedidos) {
         lineaData.push({ id: lid, estadoLinea: sel.value, comentarioAprobador: comentInput?.value || '' });
       });
       if (lineaData.some(l => !l.estadoLinea)) return toast('Asigne un estado a todas las líneas', 'error');
+      const fechaRequerida = card.querySelector('.apr-fecha-req')?.value || '';
+      if (lineaData.length && lineaData.every(l => l.estadoLinea === 'RECHAZADO')) { /* rechazo: la fecha no importa */ }
+      else if (!fechaRequerida || fechaRequerida < today()) return toast('Indique una fecha requerida de hoy en adelante', 'error');
       btn.disabled = true; btn.textContent = '⏳';
       try {
-        const r = await PUT(`/pedidos/${id}`, { lineas: lineaData });
+        const r = await PUT(`/pedidos/${id}`, { lineas: lineaData, fechaRequerida });
         toast(r.estado === 'APROBADO' ? 'Aprobado y liberado: el RQ Adicional se crea en Odoo en unos minutos' : `Guardado: ${r.estado}`, 'success');
         card.style.opacity = '0.4';
         setTimeout(() => card.remove(), 800);
@@ -3067,7 +3092,7 @@ window.pgVerRelacionAdelantos = async (compania, progId) => {
 // ─── Adicionales → Odoo: fecha requerida, estado del RQ Adicional y liberación de un clic ───
 const fechaReqHtml = p => {
   const f = String(p.fechaRequerida || '');
-  return /^\d{4}-\d{2}-\d{2}$/.test(f) ? ` &nbsp;·&nbsp; 🎯 Requerido ${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : '';
+  return fechaConDia(f) ? ` &nbsp;·&nbsp; 🎯 Requerido ${fechaConDia(f)}` : '';
 };
 function odooHtml(p) {
   const o = p.odoo || {};

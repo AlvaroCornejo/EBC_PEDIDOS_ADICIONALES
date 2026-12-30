@@ -350,6 +350,14 @@ router.put('/:id', async (req, res) => {
       const pendientesDeDecision = pedido.lineas.filter(l => !l.autoAprobado && (l.estadoLinea || 'PENDIENTE') === 'PENDIENTE');
       if (!lineasEnviadas.length && pendientesDeDecision.length) return res.status(400).json({ error: 'Se requieren las líneas con estados' });
       decidio = true;
+      // El aprobador puede corregir la fecha requerida; salvo un rechazo total, no puede faltar ni haber pasado
+      const rechazoTotal = lineasEnviadas.length > 0 && lineasEnviadas.every(l => l.estadoLinea === 'RECHAZADO')
+        && pedido.lineas.every(l => !l.autoAprobado);
+      if (!rechazoTotal) {
+        const fecha = req.body.fechaRequerida || pedido.fechaRequerida;
+        if (!esFecha(fecha) || fecha < hoyLima()) return res.status(400).json({ error: 'Indica una fecha requerida de hoy en adelante' });
+        pedido.fechaRequerida = fecha;
+      }
       const invalid = lineasEnviadas.some(l => !['APROBADO', 'RECHAZADO', 'REVISAR'].includes(l.estadoLinea));
       if (invalid) return res.status(400).json({ error: 'Todas las líneas deben tener un estado asignado' });
 
@@ -440,6 +448,10 @@ router.post('/liberar', async (req, res) => {
       const pendientes = p.lineas.filter(l => !['APROBADO', 'RECHAZADO'].includes(l.estadoLinea || 'PENDIENTE'));
       if (p.estado !== 'SOLICITADO' || pendientes.length) {
         omitidos.push({ id: p.id, operacion: p.operacion, motivo: p.estado !== 'SOLICITADO' ? `está ${p.estado}` : `${pendientes.length} línea(s) por decidir` });
+        continue;
+      }
+      if (calcEstadoPedido(p.lineas) === 'APROBADO' && (!esFecha(p.fechaRequerida) || p.fechaRequerida < hoyLima())) {
+        omitidos.push({ id: p.id, operacion: p.operacion, motivo: 'sin fecha requerida vigente (cámbiala y usa Aprobar y liberar)' });
         continue;
       }
       p.estado = calcEstadoPedido(p.lineas);
